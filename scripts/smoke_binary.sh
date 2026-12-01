@@ -16,6 +16,9 @@ die() {
 
 [ -x "$launcher" ] || die "$launcher is not executable"
 tmp=$(mktemp -d)
+# macOS temp dirs sit behind a symlink (/var -> /private/var); use the real path so
+# the program and git agree on where the project is.
+tmp=$(cd "$tmp" && pwd -P)
 trap 'rm -rf "$tmp"' EXIT INT TERM
 mkdir "$tmp/home" "$tmp/bin"
 ln -s "$(command -v git)" "$tmp/bin/git"
@@ -29,8 +32,19 @@ run version --json | grep -q "\"$expected\"" || die "version --json does not rep
 git init -q "$tmp/project"
 git -C "$tmp/project" config user.email smoke@example.invalid
 git -C "$tmp/project" config user.name smoke
-run init "$tmp/project/loopspec" --json >/dev/null || die "init failed"
-run fragment list --home "$tmp/project/loopspec" --json | grep -q '"requirements"' ||
+# Failures of the program are reported with its own output: with --json the error is
+# on stdout, which would otherwise be thrown away.
+step() {
+	label=$1
+	shift
+	out=$(run "$@" 2>&1) || {
+		printf '%s\n' "$out" >&2
+		die "$label failed"
+	}
+	printf '%s' "$out"
+}
+step init init "$tmp/project/loopspec" --json >/dev/null
+step "fragment list" fragment list --home "$tmp/project/loopspec" --json | grep -q '"requirements"' ||
 	die "the bundled fragments are missing"
-run change new smoke --home "$tmp/project/loopspec" --json >/dev/null || die "change new failed"
+step "change new" change new smoke --home "$tmp/project/loopspec" --json >/dev/null
 printf 'smoke test passed: %s\n' "$expected"
