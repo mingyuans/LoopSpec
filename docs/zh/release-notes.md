@@ -6,9 +6,16 @@
 
 ## 未发布
 
+### `install.sh` 与 `loopspec update` 不再依赖 uv 或 Python
+
+- Release 现在还会为每个平台发布独立安装包（`loopspec-<version>-<platform>.tar.gz`，平台为 `linux-x64`、`linux-arm64`、`macos-arm64`、`macos-x64`）：PyInstaller onedir，自带 Python、依赖和打包的资源；`checksums.txt` 也列出它们。
+- `install.sh` 下载并校验本平台的包，解压到 `~/.local/share/loopspec/<version>/`，并让 `~/.local/bin/loopspec` 指向它，保留上一个版本。没有独立安装包时（其他平台、基于 musl 的 Linux、在本机无法运行、旧版本 Release）回退到用 uv 或 pipx 安装 wheel。新增变量：`LOOPSPEC_INSTALL_METHOD`（`auto`、`binary`、`python`）、`LOOPSPEC_INSTALL_DIR`、`LOOPSPEC_BIN_DIR`，都不能跳过校验和检查。
+- 独立安装下的 `loopspec update` 以同样方式升级，并报告 `"installer": "binary"`；用 uv 或 pipx 装的仍用它们升级。
+- 迁移：重新运行安装命令即可切换到独立安装包。如果 PATH 中排在前面的是旧的 uv 或 pipx 版本，请移除它（`uv tool uninstall loopspec` 或 `pipx uninstall loopspec`），脚本会提示。
+
 ### `loopspec change note` 记录在 LoopSpec 之外得到的 know-how
 
-- 新增 `loopspec change note -c <change> --problem <text> --solution <text> --by <who> [--link <url>]`：把一条记录（遇到的问题、Human 给出的方案、提供者、可选链接和日期）追加到 Change `state.md` 新增的`External conclusions` 段。只追加，校验参数，失败时返回 `change_not_found` 或新增的 `change_archived`。
+- 新增 `loopspec change note -c <change> --problem <text> --solution <text> --by <who> [--link <url>]`：把一条记录（遇到的问题、Human 给出的方案、提供者、可选链接和日期）追加到 Change `state.md` 新增的 `External conclusions` 段。只追加，校验参数，失败时返回 `change_not_found` 或新增的 `change_archived`。
 - `change new` 的模板在引擎的 Plan 记录之前新增该段；旧模板生成的 `state.md` 在第一次 `change note` 时自动补出该段。`state add --section external` 会被拒绝。
 - new、continue、archive 技能现在会指引 Agent 记录这类结论；归档的 memory 审阅读取它们，并把可复用的写入项目 memory。只记录摘要，不记录原始对话与客户敏感信息。
 

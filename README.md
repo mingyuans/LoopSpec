@@ -19,7 +19,7 @@ It covers every command and its JSON output, writing Fragments, Profiles and Pla
 curl -fsSL https://raw.githubusercontent.com/mingyuans/LoopSpec/main/install.sh | sh
 ```
 
-The same command installs and updates — re-run it to move to the latest release. It installs stable releases only: it downloads the wheel from the latest stable GitHub Release (betas are never marked Latest), verifies its SHA256 against the release's `checksums.txt`, and installs it with `uv tool install` (or `pipx install` if you don't have uv). Nothing needs `sudo`, and there is no flag to skip the checksum check.
+The same command installs and updates — re-run it to move to the latest release. It installs stable releases only (betas are never marked Latest). It needs neither uv nor Python: it downloads the standalone build for your platform (Linux or macOS, x64 or arm64; Python and the dependencies are bundled), verifies its SHA256 against the release's `checksums.txt`, unpacks it to `~/.local/share/loopspec/<version>/` and links `~/.local/bin/loopspec` to it. Where there is no standalone build (other platforms, musl-based Linux such as Alpine, a machine the build does not run on, or an older release), it falls back to the Python wheel and installs it with `uv tool install` (or `pipx install`). Nothing needs `sudo`, and there is no flag to skip the checksum check.
 
 If you'd rather read the script before running it:
 
@@ -28,6 +28,8 @@ curl -fsSLO https://raw.githubusercontent.com/mingyuans/LoopSpec/main/install.sh
 less install.sh
 sh install.sh
 ```
+
+Other environment variables: `LOOPSPEC_INSTALL_METHOD` (`auto`, the default; `binary` to refuse the fallback; `python` to install the wheel with uv or pipx), `LOOPSPEC_INSTALL_DIR` (default `~/.local/share/loopspec`) and `LOOPSPEC_BIN_DIR` (default `~/.local/bin`). None of them can skip the checksum check.
 
 Pin a specific stable version with `LOOPSPEC_VERSION` (only `X.Y.Z`; a beta such as `1.1.4-beta` is rejected, use `loopspec update --beta` or `--version` instead):
 
@@ -53,7 +55,7 @@ Substitute the version you want; the filenames are listed on each release page. 
 ### Update and uninstall
 
 ```bash
-# update: verifies the release's SHA256 and reinstalls with uv (or pipx), like install.sh
+# update: verifies the release's SHA256 and installs it the way you installed (standalone build, or uv/pipx)
 loopspec update                    # latest stable; never downgrades an installed beta
 loopspec update --check            # only report whether a newer release exists
 loopspec update --beta             # newest release, betas included (works with --check)
@@ -64,10 +66,11 @@ loopspec update --version 1.1.4-beta   # an exact beta; installs package version
 curl -fsSL https://raw.githubusercontent.com/mingyuans/LoopSpec/main/install.sh | sh
 
 # uninstall
-uv tool uninstall loopspec     # or: pipx uninstall loopspec
+rm -rf ~/.local/share/loopspec ~/.local/bin/loopspec   # standalone install
+uv tool uninstall loopspec     # or: pipx uninstall loopspec (Python install)
 ```
 
-If `loopspec` isn't found after installing, the tool directory (usually `~/.local/bin`) isn't on your `PATH` yet — run `uv tool update-shell` (or `pipx ensurepath`) and restart your shell.
+If `loopspec` isn't found after installing, `~/.local/bin` isn't on your `PATH` yet: the script prints the line to add; for a uv or pipx install run `uv tool update-shell` (or `pipx ensurepath`) and restart your shell. If an older uv or pipx copy comes first on your `PATH`, remove it with the uninstall command above.
 
 ## Releases
 

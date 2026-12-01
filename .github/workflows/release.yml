@@ -59,8 +59,92 @@ jobs:
       - name: Build
         run: make build
 
-  release:
+      # Every push proves the standalone build still works on Linux x64: the wheel is
+      # stamped 0.0.0 (never published) and the binary built from it is smoke-tested in
+      # a PATH without Python. The other platforms build only when a tag is pushed.
+      - name: Build and smoke-test the standalone asset
+        env:
+          LOOPSPEC_BUILD_VERSION: 0.0.0
+        run: |
+          rm -rf dist
+          make build
+          make build-binary
+
+  # One runner per supported platform builds its own standalone asset from the tag's
+  # wheel and smoke-tests it. No token here: PyInstaller and the build backend run
+  # third-party code. Runner images are pinned to the oldest glibc we want to support
+  # on Linux.
+  build-binary:
     needs: verify
+    if: startsWith(github.ref, 'refs/tags/v')
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - runner: ubuntu-22.04
+            platform: linux-x64
+          - runner: ubuntu-22.04-arm
+            platform: linux-arm64
+          - runner: macos-14
+            platform: macos-arm64
+          - runner: macos-15-intel
+            platform: macos-x64
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: astral-sh/setup-uv@c771a70e6277c0a99b617c7a806ffedaca235ff9 # v9.0.0
+        with:
+          enable-cache: true
+
+      - name: Resolve and validate version from tag
+        run: |
+          tag="$GITHUB_REF_NAME"
+          case "$tag" in
+            v*-beta) base="${tag#v}"; base="${base%-beta}"; prerelease=true ;;
+            v*) base="${tag#v}"; prerelease=false ;;
+            *) base=""; prerelease=false ;;
+          esac
+          case "$base" in
+            "" | *[!0-9.]*) valid=false ;;
+            *) valid=true ;;
+          esac
+          if [ "$valid" != true ] || ! printf '%s' "$base" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$'; then
+            echo "::error::tag '$tag' does not name a valid version: expected vX.Y.Z or vX.Y.Z-beta" >&2
+            exit 1
+          fi
+          if [ "$prerelease" = true ]; then version="${base}b0"; else version="$base"; fi
+          printf 'VERSION=%s\n' "$version" >>"$GITHUB_ENV"
+          printf 'LOOPSPEC_BUILD_VERSION=%s\n' "$version" >>"$GITHUB_ENV"
+
+      - name: Build
+        run: make build
+
+      - name: Build and smoke-test the standalone asset
+        run: make build-binary
+
+      # The asset's name carries the platform the script detected; it must be the one
+      # this matrix entry promises, or the release would miss an asset.
+      - name: Check the asset name
+        env:
+          PLATFORM: ${{ matrix.platform }}
+        run: |
+          [ -f "dist/loopspec-$VERSION-$PLATFORM.tar.gz" ] || {
+            echo "::error::dist/loopspec-$VERSION-$PLATFORM.tar.gz was not built" >&2
+            exit 1
+          }
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: binary-${{ matrix.platform }}
+          path: dist/loopspec-*-${{ matrix.platform }}.tar.gz
+          if-no-files-found: error
+          retention-days: 1
+
+  release:
+    needs: [verify, build-binary]
     # Skipped for branch pushes and for a manual run on a branch: without a tag
     # there is no release version, and guessing one is exactly what this design
     # rejects.
@@ -164,10 +248,20 @@ jobs:
       - name: Build
         run: make build
 
+      # The four standalone assets were built and smoke-tested by build-binary on their own
+      # platforms; they are only collected here.
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: binary-*
+          merge-multiple: true
+          path: dist
+
       - name: Generate checksums
         run: |
           cd dist
           sha256sum "loopspec-$VERSION-py3-none-any.whl" "loopspec-$VERSION.tar.gz" \
+            "loopspec-$VERSION-linux-x64.tar.gz" "loopspec-$VERSION-linux-arm64.tar.gz" \
+            "loopspec-$VERSION-macos-arm64.tar.gz" "loopspec-$VERSION-macos-x64.tar.gz" \
             >../checksums.txt
           cat ../checksums.txt
 
@@ -187,7 +281,12 @@ jobs:
         run: |
           wheel="dist/loopspec-$VERSION-py3-none-any.whl"
           sdist="dist/loopspec-$VERSION.tar.gz"
-          for asset in "$wheel" "$sdist" checksums.txt; do
+          linux_x64="dist/loopspec-$VERSION-linux-x64.tar.gz"
+          linux_arm64="dist/loopspec-$VERSION-linux-arm64.tar.gz"
+          macos_arm64="dist/loopspec-$VERSION-macos-arm64.tar.gz"
+          macos_x64="dist/loopspec-$VERSION-macos-x64.tar.gz"
+          for asset in "$wheel" "$sdist" "$linux_x64" "$linux_arm64" "$macos_arm64" "$macos_x64" \
+            checksums.txt; do
             [ -f "$asset" ] || { echo "::error::missing release asset: $asset" >&2; exit 1; }
           done
           # Anything but the two values the version step writes is an error, not a
@@ -198,7 +297,8 @@ jobs:
             *) echo "::error::PRERELEASE must be true or false, got '$PRERELEASE'" >&2; exit 1 ;;
           esac
           # shellcheck disable=SC2086
-          gh release create "$TAG" "$wheel" "$sdist" checksums.txt \
+          gh release create "$TAG" "$wheel" "$sdist" \
+            "$linux_x64" "$linux_arm64" "$macos_arm64" "$macos_x64" checksums.txt \
             --title "$TAG" \
             --generate-notes \
             $flags

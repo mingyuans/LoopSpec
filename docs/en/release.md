@@ -61,14 +61,17 @@ The release workflow runs on a pushed `v*` tag and:
 - runs lint and the tests;
 - requires the tagged commit to be reachable from `main`;
 - refuses to run when a release for the tag already exists;
-- builds the wheel and sdist, asserts they are named after the package version, and writes `checksums.txt`;
+- builds the wheel and sdist, asserts they are named after the package version, builds the standalone build on each platform (below), and writes `checksums.txt`;
 - creates the GitHub Release: a stable one with `--latest`, a beta with `--prerelease --latest=false`, so a beta is never marked Latest.
 
-Stable and beta go through the same build and publish the same three assets:
+Stable and beta go through the same build and publish the same seven assets:
 
 - `loopspec-<version>-py3-none-any.whl`
 - `loopspec-<version>.tar.gz`
-- `checksums.txt`: SHA256 of the two above, which `install.sh` and `loopspec update` verify
+- `loopspec-<version>-<platform>.tar.gz` for `linux-x64`, `linux-arm64`, `macos-arm64` and `macos-x64`: the standalone build, a PyInstaller onedir (a `loopspec/` directory with the launcher and its `_internal/`) that carries its own Python, the dependencies and the bundled `builtin/` resources
+- `checksums.txt`: SHA256 of all the files above, which `install.sh` and `loopspec update` verify
+
+The standalone builds are made by the `build-binary` job, one runner per platform (Linux on Ubuntu 22.04 so the glibc requirement stays low), from the tag's wheel with `make build-binary` (`scripts/build_binary.sh`). Each one is smoke-tested before it is uploaded: with a `PATH` that holds only `git`, the program must report the tagged version and run `init`, `fragment list` and `change new`. The release job publishes only when all four platforms built. Every push to `main` builds and smoke-tests the Linux x64 one with a throwaway version, so a broken build shows before a tag. Run it locally with `LOOPSPEC_BUILD_VERSION=1.2.0 make build && LOOPSPEC_BUILD_VERSION=1.2.0 make build-binary`. The first release that ships these assets is best cut as a beta, to see all four platforms build and install.
 
 Repository prerequisites:
 
@@ -79,7 +82,7 @@ Repository prerequisites:
 
 | Path | Installs |
 | --- | --- |
-| `install.sh` | The latest stable release only. `LOOPSPEC_VERSION` accepts only `X.Y.Z`; a beta value is rejected with a hint to run `loopspec update --beta`. |
+| `install.sh` | The latest stable release only. `LOOPSPEC_VERSION` accepts only `X.Y.Z`; a beta value is rejected with a hint to run `loopspec update --beta`. It installs the standalone build for the platform (no uv or Python needed), and falls back to the wheel with uv or pipx when there is none; `LOOPSPEC_INSTALL_METHOD=binary\|python` forces one way. |
 | `loopspec update` | The latest stable release (from `releases/latest`). It never downgrades: an installed beta newer than the latest stable stays until a newer stable is out. |
 | `loopspec update --beta` | The newest release, beta included, read from the repository's `releases.atom` feed. The feed lists recent releases only; `api.github.com` is not used. If the newest tag's release answers HTTP 404 (CI still running or failed), up to 3 tags are tried, newest first; any other failure stops the update. |
 | `loopspec update --version <v>` | Exactly that release, even an older one or the installed one. Accepts `X.Y.Z`, `X.Y.Z-beta` or `X.Y.Zb0`. |

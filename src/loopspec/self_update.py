@@ -12,7 +12,10 @@ The same steps install.sh takes, done from inside the CLI:
 3. Download that version's wheel from its tag URL and verify it against exactly
    one checksums.txt line. There is deliberately no way to skip this.
 4. Install the local, already-verified file with `uv tool install --force`, or
-   `pipx install --force` when uv is missing.
+   `pipx install --force` when uv is missing. A standalone install (the CLI runs
+   from a PyInstaller onedir, see `binary_install`) instead downloads that
+   version's `loopspec-<version>-<platform>.tar.gz`, verifies it against its own
+   checksums.txt line and swaps it in; neither uv nor Python is involved.
 
 Tags and package versions map one to one: the stable tag `vX.Y.Z` is the
 package version `X.Y.Z`, and the beta tag `vX.Y.Z-beta` is the PEP 440 package
@@ -49,6 +52,7 @@ from pathlib import Path
 from typing import IO, Any, Literal
 from urllib.parse import urlsplit
 
+from . import binary_install
 from .errors import (
     UpdateFetchFailedError,
     UpdateInstallerMissingError,
@@ -62,6 +66,7 @@ __all__ = [
     "LATEST_CHECKSUMS_URL",
     "MAX_CHECKSUMS_BYTES",
     "MAX_FEED_BYTES",
+    "MAX_BINARY_BYTES",
     "MAX_WHEEL_BYTES",
     "RELEASES",
     "RELEASES_FEED_URL",
@@ -113,6 +118,7 @@ MAX_FEED_BYTES = 512 * 1024
 #: How many feed tags --beta tries, newest first, when a release is not published yet.
 MAX_FEED_CANDIDATES = 3
 MAX_WHEEL_BYTES = 50 * 1024 * 1024
+MAX_BINARY_BYTES = 200 * 1024 * 1024
 TIMEOUT_SECONDS = 30
 CHUNK_BYTES = 64 * 1024
 
@@ -380,6 +386,42 @@ def _checksums_version(text: str, tag: str | None) -> str:
     return latest
 
 
+def _update_binary(
+    fetch: Fetcher,
+    text: str,
+    current: str,
+    latest: str,
+    layout: binary_install.BinaryLayout,
+    platform: str | None,
+    on_download: Callable[[str], None] | None,
+) -> UpdateResult:
+    """Download, verify and swap in the standalone asset for this platform."""
+
+    suffix = platform or binary_install.platform_tag()
+    if suffix is None:
+        raise UpdateInstallFailedError(
+            "there is no standalone build for this platform",
+            "Install with uv or pipx instead: LOOPSPEC_INSTALL_METHOD=python, see install.sh.",
+        )
+    name = binary_install.asset_name(latest, suffix)
+    if not any(entry == name for _, entry in _checksum_entries(text)):
+        raise UpdateVerifyFailedError(
+            f"release {release_tag(latest)} has no standalone build for {suffix} ({name})",
+            "Nothing was installed. Wait for a release that ships it, or install the Python "
+            "package with uv or pipx.",
+        )
+    digest = expected_digest(text, name)
+    if on_download is not None:
+        on_download(latest)
+    payload = fetch(f"{RELEASES}/download/{release_tag(latest)}/{name}", MAX_BINARY_BYTES)
+    if not hmac.compare_digest(hashlib.sha256(payload).hexdigest(), digest):
+        raise UpdateVerifyFailedError(
+            f"{name} does not match the release's checksums.txt; nothing was installed"
+        )
+    binary_install.install(payload, latest, layout)
+    return UpdateResult("updated", current, latest, "binary")
+
+
 def run_update(
     current: str,
     *,
@@ -390,6 +432,8 @@ def run_update(
     run: Runner = default_runner,
     which: Which = shutil.which,
     on_download: Callable[[str], None] | None = None,
+    layout: binary_install.BinaryLayout | None = None,
+    platform: str | None = None,
 ) -> UpdateResult:
     """Resolve, verify and install a release; see the module docstring."""
 
@@ -417,6 +461,9 @@ def run_update(
     if version is None and not newer:
         # The default and --beta never downgrade, e.g. from 1.1.4b0 to 1.1.3.
         return UpdateResult("up_to_date", current, latest, None)
+
+    if layout is not None:
+        return _update_binary(fetch, text, current, latest, layout, platform, on_download)
 
     wheel_name = f"loopspec-{latest}-py3-none-any.whl"
     digest = expected_digest(text, wheel_name)

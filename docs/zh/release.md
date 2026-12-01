@@ -61,14 +61,17 @@ tag 是唯一声明版本的地方。`pyproject.toml` 把版本标为 `dynamic`�
 - 运行 lint 和测试；
 - 要求被打 tag 的提交可从 `main` 到达；
 - 该 tag 的 Release 已存在时拒绝运行；
-- 构建 wheel 和 sdist，断言它们按包版本命名，并生成 `checksums.txt`；
+- 构建 wheel 和 sdist，断言它们按包版本命名，在每个平台上构建独立安装包（见下），并生成 `checksums.txt`；
 - 创建 GitHub Release：正式版带 `--latest`，beta 带 `--prerelease --latest=false`，因此 beta 永远不会被标为 Latest。
 
-正式版与 beta 走同一套构建流程，发布同样的三个产物：
+正式版与 beta 走同一套构建流程，发布同样的七个产物：
 
 - `loopspec-<version>-py3-none-any.whl`
 - `loopspec-<version>.tar.gz`
-- `checksums.txt`：上面两个文件的 SHA256，由 `install.sh` 和 `loopspec update` 校验
+- `loopspec-<version>-<platform>.tar.gz`，`<platform>` 为 `linux-x64`、`linux-arm64`、`macos-arm64`、`macos-x64`：独立安装包，是 PyInstaller onedir（一个 `loopspec/` 目录，含启动程序和 `_internal/`），自带 Python、依赖和打包的 `builtin/` 资源
+- `checksums.txt`：以上所有文件的 SHA256，由 `install.sh` 和 `loopspec update` 校验
+
+独立安装包由 `build-binary` job 构建，每个平台一台 runner（Linux 用 Ubuntu 22.04，以压低对 glibc 的要求），用 `make build-binary`（`scripts/build_binary.sh`）从该 tag 的 wheel 构建。每个包上传前都会做冒烟测试：在只含 `git` 的 `PATH` 下，程序必须报告 tag 对应的版本，并能运行 `init`、`fragment list` 和 `change new`。四个平台都构建成功后，release job 才会发布。每次推送到 `main` 都会用一个一次性版本号构建并冒烟 Linux x64 的包，因此构建出问题会在打 tag 之前暴露。本地运行：`LOOPSPEC_BUILD_VERSION=1.2.0 make build && LOOPSPEC_BUILD_VERSION=1.2.0 make build-binary`。第一个带这些产物的版本建议先发 beta，观察四个平台能否构建和安装。
 
 仓库前置条件：
 
@@ -79,7 +82,7 @@ tag 是唯一声明版本的地方。`pyproject.toml` 把版本标为 `dynamic`�
 
 | 途径 | 安装内容 |
 | --- | --- |
-| `install.sh` | 只装最新正式版。`LOOPSPEC_VERSION` 只接受 `X.Y.Z`；传入 beta 会报错，并提示改用 `loopspec update --beta`。 |
+| `install.sh` | 只装最新正式版。`LOOPSPEC_VERSION` 只接受 `X.Y.Z`；传入 beta 会报错，并提示改用 `loopspec update --beta`。安装本平台的独立安装包（不需要 uv 或 Python），没有时回退到用 uv 或 pipx 安装 wheel；`LOOPSPEC_INSTALL_METHOD=binary\|python` 可强制选择其一。 |
 | `loopspec update` | 最新正式版（取自 `releases/latest`）。永不降级：已安装的 beta 比最新正式版新时保持不变，直到更新的正式版发布。 |
 | `loopspec update --beta` | 包含 beta 在内的最新版本，从仓库的 `releases.atom` 订阅源读取。订阅源只列出最近的 Release；不使用 `api.github.com`。最新 tag 的 Release 返回 HTTP 404 时（CI 未完成或失败），按版本从高到低最多尝试 3 个 tag；其他任何失败都会直接中止。 |
 | `loopspec update --version <v>` | 恰好安装该版本，即使比当前旧或与当前相同。接受 `X.Y.Z`、`X.Y.Z-beta` 或 `X.Y.Zb0`。 |

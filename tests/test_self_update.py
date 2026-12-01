@@ -917,3 +917,108 @@ def test_cli_rejects_beta_with_version_as_json() -> None:
     data = json.loads(result.stdout)
     assert data["error"] == "update_invalid_version"
     assert "--beta" in data["message"]
+
+
+# --- standalone (onedir) installs --------------------------------------------------------
+
+
+def _binary_tar(marker: bytes = b"v1") -> bytes:
+    from tests.test_binary_install import tarball
+
+    return tarball([("loopspec/loopspec", b"#!/bin/sh\n" + marker, {"mode": 0o755})])
+
+
+def _binary_checksums(version: str, payload: bytes, suffix: str = "linux-x64") -> bytes:
+    name = f"loopspec-{version}-{suffix}.tar.gz"
+    return (
+        checksums(version).decode() + f"{hashlib.sha256(payload).hexdigest()}  {name}\n"
+    ).encode()
+
+
+def _binary_routes(version: str, payload: bytes, suffix: str = "linux-x64") -> dict[str, bytes]:
+    name = f"loopspec-{version}-{suffix}.tar.gz"
+    return {
+        LATEST_CHECKSUMS_URL: _binary_checksums(version, payload, suffix),
+        tag_url(version, name): payload,
+    }
+
+
+def _layout(tmp_path: Path):
+    from loopspec.binary_install import BinaryLayout
+
+    return BinaryLayout(tmp_path / "share", tmp_path / "bin" / "loopspec")
+
+
+def test_a_standalone_install_updates_from_the_platform_tarball_without_uv_or_pipx(
+    tmp_path: Path,
+):
+    payload = _binary_tar()
+    net = FakeNet(_binary_routes("2.1.0", payload))
+    runner = FakeRunner()
+    layout = _layout(tmp_path)
+    result = run_update(
+        "2.0.0", fetch=net, run=runner, which=which_of(), layout=layout, platform="linux-x64"
+    )
+    assert result == UpdateResult("updated", "2.0.0", "2.1.0", "binary")
+    assert runner.calls == []
+    assert layout.link.resolve() == (layout.install_dir / "2.1.0/loopspec/loopspec").resolve()
+    assert (tag_url("2.1.0", "loopspec-2.1.0-linux-x64.tar.gz"), self_update.MAX_BINARY_BYTES) in (
+        net.calls
+    )
+
+
+def test_a_tarball_that_fails_its_checksum_installs_nothing(tmp_path: Path):
+    payload = _binary_tar()
+    routes = _binary_routes("2.1.0", payload)
+    routes[tag_url("2.1.0", "loopspec-2.1.0-linux-x64.tar.gz")] = _binary_tar(b"tampered")
+    layout = _layout(tmp_path)
+    with pytest.raises(LoopspecError) as excinfo:
+        run_update("2.0.0", fetch=FakeNet(routes), layout=layout, platform="linux-x64")
+    assert error_code(excinfo) == "update_verify_failed"
+    assert not layout.link.exists() and not layout.link.is_symlink()
+
+
+def test_a_release_without_this_platforms_asset_is_a_verify_failure(tmp_path: Path):
+    routes = _binary_routes("2.1.0", _binary_tar(), "macos-arm64")
+    with pytest.raises(LoopspecError) as excinfo:
+        run_update("2.0.0", fetch=FakeNet(routes), layout=_layout(tmp_path), platform="linux-x64")
+    assert error_code(excinfo) == "update_verify_failed"
+
+
+def test_an_unsupported_platform_is_reported_with_the_python_fallback(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    monkeypatch.setattr(self_update.binary_install, "platform_tag", lambda *a: None)
+    net = FakeNet(_binary_routes("2.1.0", _binary_tar()))
+    with pytest.raises(LoopspecError) as excinfo:
+        run_update("2.0.0", fetch=net, layout=_layout(tmp_path))
+    assert error_code(excinfo) == "update_install_failed"
+    assert "LOOPSPEC_INSTALL_METHOD=python" in excinfo.value.fix
+
+
+def test_a_standalone_check_and_no_downgrade_install_nothing(tmp_path: Path):
+    net = FakeNet(_binary_routes("2.1.0", _binary_tar()))
+    layout = _layout(tmp_path)
+    checked = run_update("2.0.0", check=True, fetch=net, layout=layout, platform="linux-x64")
+    assert checked.status == "available" and checked.installer is None
+    same = run_update("2.1.0", fetch=net, layout=layout, platform="linux-x64")
+    assert same.status == "up_to_date"
+    assert not layout.link.exists()
+    assert all("tar.gz" not in url or "checksums" in url for url, _ in net.calls if "linux" in url)
+
+
+def test_a_python_install_still_uses_uv_when_no_layout_is_given(tmp_path: Path):
+    runner = FakeRunner()
+    result = run_update(
+        "2.0.0", fetch=FakeNet(latest_routes("2.1.0")), run=runner, which=which_of("uv")
+    )
+    assert result.installer == "uv" and runner.calls
+
+
+def test_the_cli_uses_the_standalone_layout_only_when_frozen(monkeypatch: pytest.MonkeyPatch):
+    from loopspec import cli
+
+    assert cli._standalone_layout() is None
+    monkeypatch.setattr(cli.sys, "frozen", True, raising=False)
+    monkeypatch.setattr(cli.sys, "executable", "/nowhere/loopspec")
+    assert cli._standalone_layout() is None
