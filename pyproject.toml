@@ -85,6 +85,7 @@ markers = [
     "skill_sync: BDD scenarios of tests/features/skill_sync.feature",
     "text_output: BDD scenarios of tests/features/text_output.feature",
     "state_add: BDD scenarios of tests/features/state_add.feature",
+    "change_note: BDD scenarios of tests/features/change_note.feature",
     "update: BDD scenarios of tests/features/update.feature",
     "version: BDD scenarios of tests/features/version.feature",
 ]

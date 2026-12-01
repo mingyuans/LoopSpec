@@ -35,7 +35,7 @@ QA_FLOW = [
     },
 ]
 TREE = {
-    "change": {"new", "status", "next", "history", "artifacts", "archive"},
+    "change": {"new", "status", "next", "note", "history", "artifacts", "archive"},
     "plan": {"validate", "create", "show", "list", "approve", "archive", "rollback"},
     "node": {"instructions"},
     "gate": {"begin", "record"},

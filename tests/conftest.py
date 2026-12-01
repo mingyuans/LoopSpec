@@ -53,6 +53,7 @@ pytest_plugins = [
     "tests.steps.plan_steps",
     "tests.steps.registry_steps",
     "tests.steps.skill_sync_steps",
+    "tests.steps.change_note_steps",
     "tests.steps.state_add_steps",
     "tests.steps.text_output_steps",
     "tests.steps.update_steps",

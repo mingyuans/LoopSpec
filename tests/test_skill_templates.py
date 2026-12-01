@@ -491,3 +491,17 @@ def test_continue_still_points_replanning_at_the_new_skill_steps():
     assert "(steps 3-9)" in body
     assert re.search(r"^9\. Only after a real human confirms", new_body, re.M)
     assert re.search(r"^3\. Before planning, read project memory", new_body, re.M)
+
+
+def test_skills_record_external_know_how_and_archive_reads_it_into_memory():
+    bodies = {t.verb: t.body for t in SKILL_TEMPLATES}
+    for verb in ("new", "continue"):
+        body = bodies[verb]
+        assert "loopspec change note -c <change-name> --problem" in body
+        assert "--solution" in body and "--by" in body
+        assert "never the raw conversation" in body and "customer sensitive data" in body
+    archive = bodies["archive"]
+    assert "loopspec change note" in archive
+    assert "external conclusion" in archive and "project memory topic" in archive
+    assert "Never copy customer sensitive data or raw conversation into memory" in archive
+    assert "department" not in archive.lower()

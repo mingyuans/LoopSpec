@@ -17,6 +17,7 @@ RENDERERS: dict[str, Report] = {
     "change history": change.HISTORY,
     "change artifacts": change.ARTIFACTS,
     "change archive": change.ARCHIVE,
+    "change note": gate.NOTE,
     "plan validate": plan.VALIDATE,
     "plan create": plan.CREATE,
     "plan show": plan.SHOW,

@@ -251,6 +251,23 @@ def recorded_human_decision(llm_project: LlmProject, change: str, who: str, text
     llm_project.commit(f"decision for {change}")
 
 
+@given(
+    parsers.re(
+        r'LLM 项目中 Change "(?P<change>[^"]+)" 的 state.md 记有 "(?P<who>[^"]+)" 提供的外部结论，'
+        r'问题为 "(?P<problem>[^"]+)"，方案为 "(?P<solution>[^"]+)"'
+    )
+)
+def recorded_external_note(
+    llm_project: LlmProject, change: str, who: str, problem: str, solution: str
+) -> None:
+    code, data = invoke(
+        llm_project.home, "change", "note", "-c", change, "--problem", problem,
+        "--solution", solution, "--by", who,
+    )  # fmt: skip
+    assert code == 0, data
+    llm_project.commit(f"external note for {change}")
+
+
 @given("记下 LLM 项目归档前的记忆目录")
 def remember_memory_dir(llm_project: LlmProject) -> None:
     memory = llm_project.home / "memory"

@@ -202,6 +202,41 @@ def register(app: typer.Typer) -> None:
 
         report(lambda: next_step(home, name), "change next", as_json)
 
+    @change.command("note")
+    def change_note(
+        change_name: str = CHANGE,
+        problem: str = typer.Option(
+            ..., "--problem", help="The problem met, and the situation it came up in."
+        ),
+        solution: str = typer.Option(
+            ...,
+            "--solution",
+            help="The solution the human gave: basis, where it applies, what to do next time.",
+        ),
+        by: str = typer.Option(
+            ..., "--by", help="Who gave the solution (a person, not the typist)."
+        ),
+        link: str | None = typer.Option(
+            None, "--link", help="Optional http(s) link to where it was settled."
+        ),
+        as_json: bool = JSON_OUTPUT,
+        home: Path = HOME,
+    ) -> None:
+        """Record know-how settled outside LoopSpec (problem and solution) in state.md.
+
+        Append only. Write a distilled summary, never the raw conversation or customer
+        sensitive data.
+        """
+        from .workflow_state_notes import add_note
+
+        report(
+            lambda: add_note(
+                home, change_name, problem=problem, solution=solution, by=by, link=link
+            ),
+            "change note",
+            as_json,
+        )
+
     @change.command("history")
     def change_history(
         name: str,

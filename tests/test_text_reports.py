@@ -94,6 +94,12 @@ def _build(root: Path) -> list[Sample]:
         *("--actor", "HUMAN", "--by", "reviewer", "--text", "keep the JSON intact"),
     )
     take(
+        "change note",
+        home,
+        *("change", "note", "-c", CHANGE, "--problem", "billing mismatch"),
+        *("--solution", "use the invoice-date plan", "--by", "reviewer"),
+    )
+    take(
         "node instructions",
         home,
         *("node", "instructions", "-c", CHANGE, "-n", "requirements/proposal"),

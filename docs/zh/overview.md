@@ -79,7 +79,7 @@ Change 根与每个 Plan 目录下各有一份 `state.md`，保存接手的人�
 
 用 `loopspec state add` 写记录（见 CLI 参考）。它校验参数，把一行单行 bullet 追加到对应段落末尾，并保持文件其余字节不变。仍然可以手工编辑，但手工编辑既不被校验，也不受 Change 写锁保护；也没有机制强制任何人记录：框架只保证使用 `state add` 时格式正确、追加安全。`node instructions` 会返回 `stateProtocol`，给出当前节点可用的确切命令。
 
-- **Change 级**（需求的连续记忆；`change new` 生成模板）：`background`（背景）、`goals`（目标与边界）、`decision`（决策）、`open-question`（待解决问题）、`reference`（参考），最末是引擎追加的 Plan 记录。
+- **Change 级**（需求的连续记忆；`change new` 生成模板）：`background`（背景）、`goals`（目标与边界）、`decision`（决策）、`open-question`（待解决问题）、`reference`（参考）、`external`（External conclusions 段：在 LoopSpec 之外得到的 know-how，用 `loopspec change note` 写入），最末是引擎追加的 Plan 记录。
 - **Plan 级**（一次方案的执行记忆；`plan create` 生成模板）：`assumption`（假设）、`deviation`（偏离）、`open-question`、`rework`（返工记录），最末是引擎追加的事件。
 - **决策**只存在于 Change 级，写成 `- YYYY-MM-DD [HUMAN: 谁] 内容` 或 `- YYYY-MM-DD [MODEL: Agent 角色] 内容`。标签表示实际作出决策的主体，而不是代写者；它只是来源声明，不是身份校验，也不是正式批准。保存在 Change 中的决策不会自动对后续 Plan 生效，正文里要写明它适用的 Plan 或节点。仍需人回答的建议写成 `open-question`，不能记成 HUMAN 决策。
 - **更正都是新记录。** 解决问题、替代决策、验证假设或更正某条记录，都是再执行一次 `state add`，在正文里引用先前那一条。CLI 不分配条目 ID，也不计算哪个决策当前有效、哪些问题仍未解决。
