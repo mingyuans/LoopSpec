@@ -8,7 +8,7 @@
 
 ### `loopspec change note` records know-how settled outside LoopSpec
 
-- New `loopspec change note -c <change> --problem <text> --solution <text> --by <who> [--link <url>]` appends one record (the problem met, the solution a human gave, who gave it, an optional link, and the date) to a new `external conclusions` section of the Change `state.md`. It only appends, validates its arguments, and fails with `change_not_found` or the new `change_archived`.
+- New `loopspec change note -c <change> --problem <text> --solution <text> --by <who> [--link <url>]` appends one record (the problem met, the solution a human gave, who gave it, an optional link, and the date) to a new `External conclusions` section of the Change `state.md`. It only appends, validates its arguments, and fails with `change_not_found` or the new `change_archived`.
 - `change new` templates gain the section before the engine's Plan records; a `state.md` from an older template gets it created automatically on the first `change note`. `state add --section external` is refused.
 - The new, continue and archive skills now tell the Agent to record such conclusions, and the archive memory review reads them and writes the reusable ones into the project memory. Record summaries only, never raw conversations or customer sensitive data.
 

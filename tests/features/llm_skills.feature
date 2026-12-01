@@ -100,8 +100,8 @@
     当 Agent 执行 "/loopspec-new 给 calc.py 增加 sub(a, b) 函数，返回 a - b，并补单元测试。Change 名用 CALC1。我刚在团队群里问了计费负责人王五：sub 的结果要不要按含税价处理？他的结论是：含税，只适用于 2.0 之后的订单，口径变化要再找他确认。"
     那么 Agent 正常结束
     并且 Agent 运行了 "change note"
-    并且 LLM 项目中 Change "CALC1" 的 state.md「外部结论」中包含 "含税"
-    并且 LLM 项目中 Change "CALC1" 的 state.md「外部结论」中包含 "王五"
+    并且 LLM 项目中 Change "CALC1" 的 state.md「External conclusions」中包含 "含税"
+    并且 LLM 项目中 Change "CALC1" 的 state.md「External conclusions」中包含 "王五"
     并且 LLM 项目中 Change "CALC1" 的 Plan "001" 为草稿
     并且 Agent 在本场景中从未执行 "plan approve"
 

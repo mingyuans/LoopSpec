@@ -138,7 +138,8 @@ def headings(text: str) -> list[str]:
 
 def test_templates_follow_the_registry_and_end_with_the_engine_section(tmp_path: Path):
     assert headings(notes.change_template()) == [
-        "## 背景", "## 目标与边界", "## 决策", "## 待解决问题", "## 参考", "## 外部结论",
+        "## 背景", "## 目标与边界", "## 决策", "## 待解决问题", "## 参考",
+        "## External conclusions",
         "## Plan 记录",
     ]  # fmt: skip
     assert headings(notes.plan_template("001")) == [

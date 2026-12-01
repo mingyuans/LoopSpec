@@ -14,7 +14,7 @@ from tests.steps.common import outcome_of
 from tests.workflow_helpers import CHANGE
 
 RunCli = Callable[..., CliOutcome]
-TITLE = "## 外部结论"
+TITLE = "## External conclusions"
 
 
 def state_file(home: Path) -> Path:

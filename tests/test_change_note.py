@@ -14,7 +14,7 @@ from loopspec.errors import WorkflowError
 from loopspec.workflow_io import write_lock
 from tests.workflow_helpers import CHANGE, invoke, new_change, project
 
-TITLE = "## 外部结论"
+TITLE = "## External conclusions"
 PROBLEM = "套餐升级后账单口径不一致"
 SOLUTION = "以账单生成日的套餐为准；适用于 2.0 之后；变更口径需找 Billing 负责人确认"
 
@@ -63,8 +63,8 @@ def test_new_template_has_the_external_section_before_the_engine_section(home: P
 def test_note_appends_one_dated_line_with_problem_solution_and_source(home: Path):
     code, result = good(home, link="https://example.com/t/1")
     assert code == 0, result
-    head = r"- \d{4}-\d{2}-\d{2} \[来源: 张三（https://example.com/t/1）\]"
-    expected = rf"{head} 问题：{PROBLEM} 方案：{SOLUTION}"
+    head = r"- \d{4}-\d{2}-\d{2} \[source: 张三 \(https://example.com/t/1\)\]"
+    expected = rf"{head} problem: {PROBLEM} solution: {SOLUTION}"
     assert re.fullmatch(expected, result["line"])
     assert section(state_path(home)) == [result["line"]]
     assert result["section"] == "external" and result["changeName"] == CHANGE
@@ -72,8 +72,8 @@ def test_note_appends_one_dated_line_with_problem_solution_and_source(home: Path
 
 def test_note_without_link_omits_the_parentheses(home: Path):
     code, result = good(home)
-    assert code == 0 and "（" not in result["line"].split("]")[0]
-    assert re.search(r"\[来源: 张三\] 问题：", result["line"])
+    assert code == 0 and "(" not in result["line"].split("]")[0]
+    assert re.search(r"\[source: 张三\] problem: ", result["line"])
 
 
 def test_notes_only_append_and_keep_the_order(home: Path):
@@ -124,7 +124,7 @@ def test_archived_change_fails_with_change_archived(home: Path):
     shutil.move(str(home / "changes" / CHANGE), str(target / CHANGE))
     code, result = good(home)
     assert code == 1 and result["error"] == "change_archived"
-    assert CHANGE in result["message"] or "归档" in result["message"]
+    assert "archived" in result["message"]
 
 
 def test_old_template_gets_the_section_before_the_engine_section(home: Path):
