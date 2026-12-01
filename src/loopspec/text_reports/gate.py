@@ -19,6 +19,11 @@ PROMPT_STATE = (
     "The record was appended to the matching section of state.md (append only).\n"
     "line is the exact text written, quoted between the begin and end lines."
 )
+PROMPT_NOTE = (
+    "The know-how was appended to the external conclusions section of state.md (append\n"
+    "only). line is the exact text written, quoted between the begin and end lines. The\n"
+    "archive memory review reads it; do not paste raw conversations or customer data."
+)
 PROMPT_BEGIN = (
     "A review round is open and the code under review is pinned (scopeDigest).\n"
     "Review or test exactly the paths below, write the report under artifacts/, then\n"
@@ -53,6 +58,13 @@ def render_state(payload: dict) -> str:
     if "warnings" in payload:
         lines += section("=== WARNINGS ===", PROMPT_WARNINGS, warning_lines(payload["warnings"]))
     return join(lines)
+
+
+def render_note(payload: dict) -> str:
+    keys = ("changeName", "scope", "section", "path")
+    rows = [(key, payload[key]) for key in keys if key in payload]
+    body = [*fields(rows), *quote_block("line", payload["line"])]
+    return join(section("=== EXTERNAL NOTE ADDED ===", PROMPT_NOTE, body))
 
 
 def _blob(blob: Any) -> str:
@@ -126,6 +138,7 @@ STATE_ADD = Report(
     render_state,
     frozenset({"changeName", "scope", "plan", "section", "path", "line", "warnings"}),
 )
+NOTE = Report(render_note, frozenset({"changeName", "scope", "plan", "section", "path", "line"}))
 BEGIN = Report(
     render_begin,
     frozenset(

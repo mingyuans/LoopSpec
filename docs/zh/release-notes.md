@@ -6,6 +6,12 @@
 
 ## 未发布
 
+### `loopspec change note` 记录在 LoopSpec 之外得到的 know-how
+
+- 新增 `loopspec change note -c <change> --problem <text> --solution <text> --by <who> [--link <url>]`：把一条记录（遇到的问题、Human 给出的方案、提供者、可选链接和日期）追加到 Change `state.md` 新增的「外部结论」段。只追加，校验参数，失败时返回 `change_not_found` 或新增的 `change_archived`。
+- `change new` 的模板在引擎的 Plan 记录之前新增该段；旧模板生成的 `state.md` 在第一次 `change note` 时自动补出该段。`state add --section external` 会被拒绝。
+- new、continue、archive 技能现在会指引 Agent 记录这类结论；归档的 memory 审阅读取它们，并把可复用的写入项目 memory。只记录摘要，不记录原始对话与客户敏感信息。
+
 ### `node instructions` 给出 Fragment 的绝对路径
 
 - 新增 `fragmentName`、`fragmentDir`、`instructionPath`、`templatePath`（Gate 为 `templatePaths`）。registry 模式下 Fragment 只在全局快照中，指令里引用的 `references/`、`scripts/` 等辅助文件按 `fragmentDir` 定位。

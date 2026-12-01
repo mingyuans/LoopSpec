@@ -43,6 +43,9 @@ ENGINE = "engine"
 ACTORS = ("HUMAN", "MODEL")
 MAX_TEXT = 1000
 MAX_BY = 64
+MAX_NOTE = 500
+MAX_LINK = 512
+EXTERNAL = "external"
 COMMENT_OPEN, COMMENT_CLOSE = "<!--", "-->"
 
 
@@ -155,6 +158,28 @@ SECTIONS: dict[str, Section] = {
             "用 `loopspec state add --section reference` 追加。",
         ),
         Section(
+            EXTERNAL,
+            "外部结论",
+            AGENT,
+            {
+                CHANGE: ScopeSpec(
+                    boundary=(
+                        "LoopSpec 之外得到的 know-how：遇到的问题与 Human 给出的方案"
+                        "（依据、适用边界、下次动作），只记提炼后的内容，不记原始对话与客户敏感信息"
+                    ),
+                    when="在 Desk、Slack、会议等 LoopSpec 之外得到对后续有指导意义的结论后",
+                    format="- YYYY-MM-DD [来源: 谁（链接）] 问题：… 方案：…",
+                    hint=(
+                        "LoopSpec 之外的 know-how：遇到的问题与 Human 给出的方案。"
+                        "用 `loopspec change note` 追加；只写提炼后的问题与方案，"
+                        "不写原始对话和客户敏感信息。"
+                    ),
+                    required=("problem", "solution", "by"),
+                    optional=("link",),
+                )
+            },
+        ),
+        Section(
             "plan-record",
             "Plan 记录",
             ENGINE,
@@ -245,7 +270,15 @@ SECTIONS: dict[str, Section] = {
     )
 }
 
-CHANGE_ORDER = ("background", "goals", "decision", "open-question", "reference", "plan-record")
+CHANGE_ORDER = (
+    "background",
+    "goals",
+    "decision",
+    "open-question",
+    "reference",
+    EXTERNAL,
+    "plan-record",
+)
 PLAN_ORDER = ("assumption", "deviation", "open-question", "rework", "events")
 
 
@@ -305,7 +338,7 @@ class Request:
     plan: str | None
 
 
-def _invalid(message: str, fix: str = "按 loopspec state add --help 检查参数。") -> WorkflowError:
+def _invalid(message: str, fix: str = "按命令的 --help 检查参数。") -> WorkflowError:
     return WorkflowError("workflow_invalid", message, fix)
 
 
@@ -334,6 +367,8 @@ def validate_request(
     entry = SECTIONS.get(section)
     if entry is None or entry.writer != AGENT:
         raise _invalid("不支持的段落，只开放 Agent 可写的段落")
+    if entry.key == EXTERNAL:
+        raise _invalid("外部结论段不能用 state add 写入", "改用 loopspec change note。")
     if scope is None:
         if len(entry.scopes) != 1:
             raise _invalid("该段落同时存在于 Change 与 Plan，必须显式指定 --scope")
@@ -512,6 +547,115 @@ def add(
         "plan": plan_id,
         "section": request.section.key,
         "path": str(ctx.root / path),
+        "line": line,
+    }
+
+
+# -------------------------------------------------------------------- change note
+
+
+@dataclass(frozen=True)
+class Note:
+    problem: str
+    solution: str
+    by: str
+    link: str | None
+
+
+def _clean_link(value: str | None) -> str | None:
+    if value is None:
+        return None
+    link = value.strip()
+    if not link:
+        raise _invalid("link 不能为空", "不需要链接时省略 --link。")
+    if len(link) > MAX_LINK:
+        raise _invalid(f"link 超过 {MAX_LINK} 个字符")
+    if not link.lower().startswith(("http://", "https://")) or any(
+        char.isspace() or unicodedata.category(char) == "Cc" for char in link
+    ):
+        raise _invalid("link 只能是不含空白的 http(s) 地址")
+    if COMMENT_OPEN in link or COMMENT_CLOSE in link:
+        raise _invalid("link 不能包含 HTML 注释分隔符")
+    return link
+
+
+def validate_note(
+    *, problem: str | None, solution: str | None, by: str | None, link: str | None
+) -> Note:
+    return Note(
+        _clean("problem", problem, MAX_NOTE),
+        _clean("solution", solution, MAX_NOTE),
+        _clean("by", by, MAX_BY),
+        _clean_link(link),
+    )
+
+
+def render_note(note: Note, date: str) -> str:
+    source = f"{note.by}（{note.link}）" if note.link else note.by
+    return f"- {date} [来源: {source}] 问题：{note.problem} 方案：{note.solution}"
+
+
+def ensure_external_section(data: bytes) -> bytes:
+    """Old templates lack the section: create it just before the engine's `## Plan 记录`.
+
+    Nothing else moves; a second heading or a missing engine section is left to
+    `insert_entry` to report.
+    """
+    title = SECTIONS[EXTERNAL].title
+    heading = f"## {title}".encode()
+    lines = data.split(b"\n")
+    if any(line.rstrip(b"\r") == heading for line in lines):
+        return data
+    engine = f"## {SECTIONS['plan-record'].title}".encode()
+    offset = 0
+    for line in lines:
+        if line.rstrip(b"\r") == engine:
+            eol = b"\r\n" if line.endswith(b"\r") else b"\n"
+            hint = SECTIONS[EXTERNAL].scopes[CHANGE].hint.encode()
+            block = heading + eol + eol + b"<!-- " + hint + b" -->" + eol + eol
+            return data[:offset] + block + data[offset:]
+        offset += len(line) + 1
+    return data
+
+
+def add_note(
+    home: Path, name: str, *, problem: str | None, solution: str | None, by: str | None,
+    link: str | None = None,
+) -> dict:  # fmt: skip
+    from .workflow_changes import change_locations
+
+    check_change_name(name)
+    request = validate_note(problem=problem, solution=solution, by=by, link=link)
+    try:
+        ctx = open_change(home, name)
+    except WorkflowError as exc:
+        if exc.code == "change_not_found" and any(
+            label != "active" for label, _ in change_locations(home, name)
+        ):
+            raise WorkflowError(
+                "change_archived",
+                "需求已归档，不能再追加记录",
+                "已归档的需求只读；新的 know-how 记录到进行中的需求，或直接更新 memory。",
+            ) from exc
+        raise
+    with write_lock(ctx.root):
+        ctx = open_change(home, name)
+        read = read_regular_file(ctx.root, "state.md")
+        if read is None:
+            raise WorkflowError(
+                "state_section_missing", "state.md 不存在", "核对是否被手工删除；不会隐式重建。"
+            )
+        data, identity = read
+        line = render_note(request, now()[:10])
+        updated = insert_entry(ensure_external_section(data), SECTIONS[EXTERNAL].title, line)
+        ensure_file_identity(ctx.root, "state.md", identity)
+        atomic_write(ctx.root, "state.md", updated)
+    return {
+        "changeName": name,
+        "scope": CHANGE,
+        "plan": None,
+        "section": EXTERNAL,
+        "path": str(ctx.root / "state.md"),
         "line": line,
     }
 

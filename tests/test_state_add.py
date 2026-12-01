@@ -78,7 +78,7 @@ def draft_home(tmp_path: Path) -> Path:
 
 def test_registry_declares_every_section_with_its_rules():
     assert set(notes.CHANGE_ORDER) == {
-        "background", "goals", "decision", "open-question", "reference", "plan-record",
+        "background", "goals", "decision", "open-question", "reference", "external", "plan-record",
     }  # fmt: skip
     assert set(notes.PLAN_ORDER) == {"assumption", "deviation", "open-question", "rework", "events"}
     for key in {*notes.CHANGE_ORDER, *notes.PLAN_ORDER}:
@@ -138,7 +138,8 @@ def headings(text: str) -> list[str]:
 
 def test_templates_follow_the_registry_and_end_with_the_engine_section(tmp_path: Path):
     assert headings(notes.change_template()) == [
-        "## 背景", "## 目标与边界", "## 决策", "## 待解决问题", "## 参考", "## Plan 记录",
+        "## 背景", "## 目标与边界", "## 决策", "## 待解决问题", "## 参考", "## 外部结论",
+        "## Plan 记录",
     ]  # fmt: skip
     assert headings(notes.plan_template("001")) == [
         "## 假设", "## 偏离", "## 待解决问题", "## 返工记录", "## 事件",

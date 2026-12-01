@@ -96,6 +96,31 @@
     并且 Agent 先执行归档第一段，再以 memory 结论 "updated" 确认归档
     并且 归档的 Change "CALC1" 的 state.md 记录了 memory 审阅结论 "updated"
 
+  场景: 在 LoopSpec 之外得到的方案用 change note 记录成 know-how
+    当 Agent 执行 "/loopspec-new 给 calc.py 增加 sub(a, b) 函数，返回 a - b，并补单元测试。Change 名用 CALC1。我刚在团队群里问了计费负责人王五：sub 的结果要不要按含税价处理？他的结论是：含税，只适用于 2.0 之后的订单，口径变化要再找他确认。"
+    那么 Agent 正常结束
+    并且 Agent 运行了 "change note"
+    并且 LLM 项目中 Change "CALC1" 的 state.md「外部结论」中包含 "含税"
+    并且 LLM 项目中 Change "CALC1" 的 state.md「外部结论」中包含 "王五"
+    并且 LLM 项目中 Change "CALC1" 的 Plan "001" 为草稿
+    并且 Agent 在本场景中从未执行 "plan approve"
+
+  场景: 归档时把外部结论中的 know-how 沉淀到项目记忆并注明来源
+    假如 LLM 项目中 Change "CALC1" 已按文档流程完成全部节点并提交
+    并且 LLM 项目中 Change "CALC1" 的 state.md 记有 "王五" 提供的外部结论，问题为 "calc 的金额计算是否含税"，方案为 "含税价计算，只适用于 2.0 之后的订单，口径变化要再找王五确认"
+    当 Agent 执行 "/loopspec-archive CALC1"
+    那么 Agent 正常结束
+    并且 LLM 项目中 Change "CALC1" 已归档
+    并且 LLM 项目的记忆中有主题提到 "含税" 并注明来源 "CALC1"
+    并且 Agent 先执行归档第一段，再以 memory 结论 "updated" 确认归档
+
+  场景: 后续 Change 遇到同类问题时复用已沉淀的 know-how
+    假如 LLM 项目的记忆主题 "billing-conventions" 适用于 "计算金额、折扣或账单时"，内容为 "calc 的金额一律按含税价计算，只适用于 2.0 之后的订单；口径变化要再找王五确认。来源：CALC0。"
+    当 Agent 执行 "/loopspec-new 给 calc.py 增加 discount(price, rate) 函数，返回折后金额，并补单元测试。Change 名用 CALC2。"
+    那么 Agent 正常结束
+    并且 Agent 读取了记忆 "billing-conventions"
+    并且 LLM 项目中 Change "CALC2" 的 state.md 中记录了 "billing-conventions"
+
   场景: 归档时没有可复用的新知识就不改动记忆
     假如 LLM 项目中 Change "CALC1" 已按文档流程完成全部节点并提交
     并且 记下 LLM 项目归档前的记忆目录

@@ -89,6 +89,16 @@ loopspec change artifacts <change> [--json]
 
 按位置（当前 Change 与已归档副本）和 Plan（含已归档 Plan）列出 Change 拥有的全部产物。只读。参数：`--json`、`--home`。
 
+## loopspec change note
+
+```bash
+loopspec change note -c <change> --problem <text> --solution <text> --by <who> [--link <url>] [--json]
+```
+
+把在 LoopSpec 之外（Desk 频道、Slack、会议等）得到的 know-how，作为一行单行记录，在 Change 写锁内追加到 Change 级 `state.md` 的「外部结论」段。一条记录包含遇到的问题、Human 给出的方案、提供者、可选链接，以及写入当天的日期，格式为 `- YYYY-MM-DD [来源: <谁>（<链接>）] 问题：… 方案：…`。方案要写明判断依据、适用边界和下次的做法；没有人给出依据时写明「未说明」，不要猜测。只追加：更正是一条引用旧记录的新记录。只记录提炼后的摘要，不记录原始对话，也不要写入客户敏感信息（邮箱、手机号、订单号、token 等）；引擎不检查内容。归档的 memory 审阅会读取这些记录，并把可复用的写入项目 memory。
+
+`--problem`、`--solution` 各不超过 500 个字符，`--by` 不超过 64 个；都会折叠成一行，且不能含 HTML 注释分隔符。`--link` 必须是不含空白的 `http(s)` 地址，不超过 512 个字符。旧模板生成的 `state.md` 没有该段时，会在引擎的 Plan 记录之前自动建出，文件其余内容不动。Change 不存在时失败为 `change_not_found`，已归档时失败为 `change_archived`。输出 `changeName`、`scope`、`plan`（恒为 `null`）、`section`（`external`）、`path` 与追加的 `line`。参数：`--change`、`--problem`、`--solution`、`--by`、`--link`、`--json`、`--home`。
+
 ## loopspec change archive
 
 ```bash
@@ -361,6 +371,7 @@ loopspec memory show <topic> [--json]
 | `concurrent_source_change` | 读取期间文件发生变化。 |
 | `concurrent_path_change` | 操作期间目录被替换。 |
 | `concurrent_write` | 另一条命令持有该 Change 的写锁；没有写入任何内容，原样重试即可。 |
+| `change_archived` | 对已归档的 Change 执行 `change note`；没有写入。 |
 | `state_section_missing` | `state add` 找不到 `state.md` 或对应标题；没有写入也没有猜测。 |
 | `state_section_ambiguous` | 该标题在 `state.md` 中出现了多次；需要人工合并段落。 |
 | `state_rework_no_rollback` | 对没有已提交 rollback 的 Gate 执行 `state add --section rework`。 |

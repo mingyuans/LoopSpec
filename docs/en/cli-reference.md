@@ -89,6 +89,16 @@ loopspec change artifacts <change> [--json]
 
 Lists every artifact the Change owns, grouped by location (the active Change and any archived copies) and by Plan, archived Plans included. Read-only. Options: `--json`, `--home`.
 
+## loopspec change note
+
+```bash
+loopspec change note -c <change> --problem <text> --solution <text> --by <who> [--link <url>] [--json]
+```
+
+Records know-how that was settled outside LoopSpec (in a Desk channel, Slack, a meeting) as one single-line record in the `external conclusions` section of the Change-level `state.md`, under the Change's write lock. A record has the problem that was met and the solution a human gave, who gave it and an optional link, and the date of the day it was written; the dated bullet is `- YYYY-MM-DD [source: <who> (<link>)] problem: ... solution: ...`, with its labels written in Chinese like the rest of `state.md`. Write the solution with its basis, where it applies and what to do next time, and say that a basis was not stated rather than guess it. It is append only: a correction is a new record that refers to the earlier one. Record a distilled summary, never the raw conversation, and never customer sensitive data such as emails, phone numbers, order numbers or tokens; the engine does not inspect the content. The archive memory review reads these records and writes the reusable ones into the project memory.
+
+`--problem` and `--solution` are at most 500 characters each, `--by` at most 64; all are folded to one line and may not contain HTML comment delimiters. `--link` must be an `http(s)` address without spaces, at most 512 characters. A `state.md` from an older template without the section gets it created just before the engine's Plan records; nothing else in the file moves. A Change that does not exist fails with `change_not_found`, an archived one with `change_archived`. Prints `changeName`, `scope`, `plan` (always `null`), `section` (`external`), `path` and the appended `line`. Options: `--change`, `--problem`, `--solution`, `--by`, `--link`, `--json`, `--home`.
+
 ## loopspec change archive
 
 ```bash
@@ -361,6 +371,7 @@ Prints one topic in full as JSON (`topic`, `path`, `content`, `untrustedData`); 
 | `concurrent_source_change` | A file changed while it was being read. |
 | `concurrent_path_change` | A directory was replaced during an operation. |
 | `concurrent_write` | Another command holds the Change's write lock; nothing was written, retry unchanged. |
+| `change_archived` | `change note` for a Change that was already archived; nothing was written. |
 | `state_section_missing` | `state add` found no `state.md`, or no such heading; nothing was written or guessed. |
 | `state_section_ambiguous` | The heading occurs more than once in `state.md`; a human must merge the sections. |
 | `state_rework_no_rollback` | `state add --section rework` for a Gate without a committed rollback. |
