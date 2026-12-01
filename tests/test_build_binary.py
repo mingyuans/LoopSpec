@@ -137,3 +137,19 @@ def test_a_real_build_produces_a_working_asset(tmp_path: Path):
         for leftover in dist.glob(f"loopspec-{version}*"):
             leftover.unlink()
         shutil.rmtree(ROOT / "build" / "binary", ignore_errors=True)
+
+
+def test_smoke_shows_the_programs_own_error_when_a_step_fails(tmp_path: Path):
+    """With --json the error goes to stdout; the smoke test must not swallow it."""
+    launcher = tmp_path / "loopspec"
+    launcher.write_text(
+        "#!/bin/sh\n"
+        'if [ "$1" = version ]; then\n'
+        '  if [ "${2:-}" = --json ]; then echo \'{"version": "1.2.3"}\'; else echo 1.2.3; fi\n'
+        "  exit 0\nfi\n"
+        'echo \'{"error": "path_outside_project"}\'\nexit 1\n'
+    )
+    launcher.chmod(0o755)
+    result = run(SMOKE, str(launcher), "1.2.3")
+    assert result.returncode != 0
+    assert "init failed" in result.stderr and "path_outside_project" in result.stderr
