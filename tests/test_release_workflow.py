@@ -30,7 +30,11 @@ CHECKSUM_STEP = "Generate checksums"
 PINNED_ACTIONS = {
     "actions/checkout": "3d3c42e5aac5ba805825da76410c181273ba90b1",
     "astral-sh/setup-uv": "c771a70e6277c0a99b617c7a806ffedaca235ff9",
+    # GitHub's own artifact actions carry the platform builds to the release job.
+    "actions/upload-artifact": "cf430e030ddbb5b0abf93d22962f4752f3646cd9",
+    "actions/download-artifact": "9000827ccba6bdab643e8b6fd33ac0654aef8333",
 }
+PLATFORMS = ("linux-x64", "linux-arm64", "macos-arm64", "macos-x64")
 # Steps that legitimately hold the token: everything else executes repository or
 # third-party code and must not see it.
 TOKEN_STEPS = {
@@ -83,7 +87,7 @@ def test_only_the_release_job_can_write(workflow: dict):
 
 def test_release_job_runs_only_on_tags(workflow: dict):
     assert workflow["jobs"]["release"]["if"] == "startsWith(github.ref, 'refs/tags/v')"
-    assert workflow["jobs"]["release"]["needs"] == "verify"
+    assert workflow["jobs"]["release"]["needs"] == ["verify", "build-binary"]
 
 
 def test_both_trigger_paths_are_declared(workflow: dict):
@@ -111,7 +115,7 @@ def test_checkout_never_persists_credentials(workflow: dict):
         for step in steps(workflow, job)
         if step.get("uses", "").startswith("actions/checkout@")
     ]
-    assert len(checkouts) == 2
+    assert len(checkouts) == 3  # verify, build-binary, release
     for step in checkouts:
         assert step["with"]["persist-credentials"] is False
 
@@ -345,8 +349,8 @@ def test_checksums_use_bare_filenames(workflow: dict, tmp_path: Path):
     """install.sh matches entries by basename, so a `dist/` prefix would break it."""
     dist = tmp_path / "dist"
     dist.mkdir()
-    (dist / "loopspec-0.1.0-py3-none-any.whl").write_text("wheel\n")
-    (dist / "loopspec-0.1.0.tar.gz").write_text("sdist\n")
+    for name in asset_names("0.1.0"):
+        (dist / name).write_text(f"{name}\n")
     result = run_snippet(
         step_named(workflow, "release", CHECKSUM_STEP)["run"],
         tmp_path,
@@ -354,7 +358,7 @@ def test_checksums_use_bare_filenames(workflow: dict, tmp_path: Path):
     )
     assert result.returncode == 0, result.stderr
     names = [line.split()[1] for line in (tmp_path / "checksums.txt").read_text().splitlines()]
-    assert names == ["loopspec-0.1.0-py3-none-any.whl", "loopspec-0.1.0.tar.gz"]
+    assert names == asset_names("0.1.0")
 
 
 GH_STUB = """#!/bin/sh
@@ -372,11 +376,7 @@ def test_publish_passes_the_release_flags_to_gh(
     """The whole step, with `gh` stubbed to record its argv."""
     version = "1.1.4b0" if prerelease == "true" else "1.2.0"
     tag = "v1.1.4-beta" if prerelease == "true" else "v1.2.0"
-    dist = tmp_path / "dist"
-    dist.mkdir()
-    (dist / f"loopspec-{version}-py3-none-any.whl").touch()
-    (dist / f"loopspec-{version}.tar.gz").touch()
-    (tmp_path / "checksums.txt").touch()
+    make_assets(tmp_path, version)
     bindir = tmp_path / "bin"
     bindir.mkdir()
     stub = bindir / "gh"
@@ -406,6 +406,7 @@ def test_publish_passes_the_release_flags_to_gh(
         tag,
         f"dist/loopspec-{version}-py3-none-any.whl",
         f"dist/loopspec-{version}.tar.gz",
+        *[f"dist/loopspec-{version}-{platform}.tar.gz" for platform in PLATFORMS],
         "checksums.txt",
         "--title",
         tag,
@@ -419,11 +420,7 @@ def test_publish_refuses_an_unknown_prerelease_value(
     workflow: dict, tmp_path: Path, prerelease: str
 ):
     """No default: falling back to --latest would publish a beta as latest."""
-    dist = tmp_path / "dist"
-    dist.mkdir()
-    (dist / "loopspec-0.1.0-py3-none-any.whl").touch()
-    (dist / "loopspec-0.1.0.tar.gz").touch()
-    (tmp_path / "checksums.txt").touch()
+    make_assets(tmp_path, "0.1.0")
     result = run_snippet(
         publish_assets_snippet(workflow),
         tmp_path,
@@ -434,21 +431,38 @@ def test_publish_refuses_an_unknown_prerelease_value(
     assert not (tmp_path / "published.txt").exists()
 
 
+def asset_names(version: str) -> list[str]:
+    return [
+        f"loopspec-{version}-py3-none-any.whl",
+        f"loopspec-{version}.tar.gz",
+        *[f"loopspec-{version}-{platform}.tar.gz" for platform in PLATFORMS],
+    ]
+
+
+def make_assets(root: Path, version: str, *, skip: str | None = None) -> None:
+    dist = root / "dist"
+    dist.mkdir(exist_ok=True)
+    for name in asset_names(version):
+        if name != skip:
+            (dist / name).touch()
+    (root / "checksums.txt").touch()
+
+
 def publish_assets_snippet(workflow: dict) -> str:
     """The publish step's asset checks, with the `gh` call replaced by an echo."""
     body = step_named(workflow, "release", PUBLISH_STEP)["run"]
     head, sep, _ = body.partition("gh release create")
     assert sep, "expected a `gh release create` call"
-    return head + 'printf "%s\\n" "$wheel" "$sdist" checksums.txt >published.txt\n'
+    return (
+        head
+        + 'printf "%s\\n" "$wheel" "$sdist" "$linux_x64" "$linux_arm64" "$macos_arm64" '
+        + '"$macos_x64" checksums.txt >published.txt\n'
+    )
 
 
 def test_publish_accepts_exactly_the_contracted_assets(workflow: dict, tmp_path: Path):
-    dist = tmp_path / "dist"
-    dist.mkdir()
-    (dist / "loopspec-0.1.0-py3-none-any.whl").touch()
-    (dist / "loopspec-0.1.0.tar.gz").touch()
-    (tmp_path / "checksums.txt").touch()
-    (dist / "unexpected-extra-file.txt").touch()
+    make_assets(tmp_path, "0.1.0")
+    (tmp_path / "dist" / "unexpected-extra-file.txt").touch()
 
     result = run_snippet(
         publish_assets_snippet(workflow), tmp_path, {"VERSION": "0.1.0", "PRERELEASE": "false"}
@@ -456,22 +470,17 @@ def test_publish_accepts_exactly_the_contracted_assets(workflow: dict, tmp_path:
     assert result.returncode == 0, result.stderr
     published = (tmp_path / "published.txt").read_text().split()
     assert published == [
-        "dist/loopspec-0.1.0-py3-none-any.whl",
-        "dist/loopspec-0.1.0.tar.gz",
+        *[f"dist/{name}" for name in asset_names("0.1.0")],
         "checksums.txt",
     ]
     assert not any("unexpected-extra-file" in p for p in published)
 
 
-@pytest.mark.parametrize("missing", ["loopspec-0.1.0-py3-none-any.whl", "loopspec-0.1.0.tar.gz"])
+@pytest.mark.parametrize("missing", asset_names("0.1.0"))
 def test_publish_fails_when_an_asset_is_missing(workflow: dict, tmp_path: Path, missing: str):
-    """Also catches a build whose output does not match the tag's version."""
-    dist = tmp_path / "dist"
-    dist.mkdir()
-    for name in ("loopspec-0.1.0-py3-none-any.whl", "loopspec-0.1.0.tar.gz"):
-        if name != missing:
-            (dist / name).touch()
-    (tmp_path / "checksums.txt").touch()
+    """Also catches a build whose output does not match the tag's version, or a platform
+    whose standalone build never arrived."""
+    make_assets(tmp_path, "0.1.0", skip=missing)
 
     result = run_snippet(
         publish_assets_snippet(workflow), tmp_path, {"VERSION": "0.1.0", "PRERELEASE": "false"}
@@ -479,3 +488,104 @@ def test_publish_fails_when_an_asset_is_missing(workflow: dict, tmp_path: Path, 
     assert result.returncode != 0
     assert "missing release asset" in result.stdout + result.stderr
     assert not (tmp_path / "published.txt").exists()
+
+
+# --- the standalone (onedir) builds --------------------------------------------------
+
+
+def test_every_supported_platform_has_a_matrix_entry(workflow: dict):
+    matrix = workflow["jobs"]["build-binary"]["strategy"]["matrix"]["include"]
+    assert [entry["platform"] for entry in matrix] == list(PLATFORMS)
+    assert workflow["jobs"]["build-binary"]["strategy"]["fail-fast"] is True
+    # glibc: build Linux on the oldest runner image that is still offered.
+    runners = {entry["platform"]: entry["runner"] for entry in matrix}
+    assert runners["linux-x64"] == "ubuntu-22.04" and runners["linux-arm64"] == "ubuntu-22.04-arm"
+
+
+def test_platform_names_match_what_the_code_detects():
+    from loopspec.binary_install import platform_tag
+
+    detected = {
+        platform_tag(system, machine)
+        for system, machine in [
+            ("Linux", "x86_64"),
+            ("Linux", "aarch64"),
+            ("Darwin", "arm64"),
+            ("Darwin", "x86_64"),
+        ]
+    }
+    assert detected == set(PLATFORMS)
+
+
+def test_binary_job_runs_only_on_tags_and_the_release_waits_for_it(workflow: dict):
+    assert workflow["jobs"]["build-binary"]["if"] == "startsWith(github.ref, 'refs/tags/v')"
+    assert workflow["jobs"]["build-binary"]["needs"] == "verify"
+    assert workflow["jobs"]["release"]["needs"] == ["verify", "build-binary"]
+
+
+def test_binary_job_has_no_write_permission_and_no_token(workflow: dict):
+    job = workflow["jobs"]["build-binary"]
+    assert "permissions" not in job, "the job inherits the read-only default"
+    assert not any("GH_TOKEN" in step.get("env", {}) for step in job["steps"])
+
+
+@pytest.mark.parametrize(("tag", "version"), [("v1.2.0", "1.2.0"), ("v1.1.4-beta", "1.1.4b0")])
+def test_binary_job_stamps_the_validated_version(
+    workflow: dict, tmp_path: Path, tag: str, version: str
+):
+    env_file = tmp_path / "env"
+    env_file.touch()
+    result = run_snippet(
+        step_named(workflow, "build-binary", VERSION_STEP)["run"],
+        tmp_path,
+        {"GITHUB_REF_NAME": tag, "GITHUB_ENV": str(env_file)},
+    )
+    assert result.returncode == 0, result.stderr
+    written = dict(line.split("=", 1) for line in env_file.read_text().splitlines())
+    assert written["VERSION"] == version and written["LOOPSPEC_BUILD_VERSION"] == version
+
+
+@pytest.mark.parametrize("tag", ["v1.2", "v1.2.3-rc", "v1.2.3$(id)", "main"])
+def test_binary_job_rejects_invalid_tags(workflow: dict, tmp_path: Path, tag: str):
+    env_file = tmp_path / "env"
+    env_file.touch()
+    result = run_snippet(
+        step_named(workflow, "build-binary", VERSION_STEP)["run"],
+        tmp_path,
+        {"GITHUB_REF_NAME": tag, "GITHUB_ENV": str(env_file)},
+    )
+    assert result.returncode != 0 and env_file.read_text() == ""
+
+
+def test_the_asset_name_check_and_upload_use_the_matrix_platform(workflow: dict):
+    steps_ = steps(workflow, "build-binary")
+    check = step_named(workflow, "build-binary", "Check the asset name")
+    assert check["env"]["PLATFORM"] == "${{ matrix.platform }}"
+    assert "${{" not in check["run"]
+    upload = next(step for step in steps_ if step.get("uses", "").startswith("actions/upload"))
+    assert upload["with"]["name"] == "binary-${{ matrix.platform }}"
+    assert upload["with"]["if-no-files-found"] == "error"
+
+
+def test_the_release_job_collects_every_platform_before_checksums(workflow: dict):
+    names = [step.get("name") or step.get("uses", "") for step in steps(workflow, "release")]
+    download = next(i for i, n in enumerate(names) if n.startswith("actions/download-artifact"))
+    assert names.index("Build") < download < names.index(CHECKSUM_STEP)
+    step = next(
+        s for s in steps(workflow, "release") if s.get("uses", "").startswith("actions/download")
+    )
+    assert step["with"]["pattern"] == "binary-*" and step["with"]["merge-multiple"] is True
+
+
+def test_every_push_builds_and_smoke_tests_the_standalone_asset(workflow: dict):
+    step = step_named(workflow, "verify", "Build and smoke-test the standalone asset")
+    assert step["env"]["LOOPSPEC_BUILD_VERSION"] == "0.0.0"
+    assert "make build-binary" in step["run"]
+
+
+def test_publisher_and_installer_agree_on_the_standalone_asset_names(workflow: dict):
+    install_sh = (WORKFLOW.parent.parent.parent / "install.sh").read_text(encoding="utf-8")
+    publish = step_named(workflow, "release", PUBLISH_STEP)["run"]
+    assert 'asset="loopspec-$version-$platform.tar.gz"' in install_sh
+    for platform in PLATFORMS:
+        assert f'"dist/loopspec-$VERSION-{platform}.tar.gz"' in publish

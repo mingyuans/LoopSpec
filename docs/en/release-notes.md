@@ -6,6 +6,13 @@
 
 ## Unreleased
 
+### `install.sh` and `loopspec update` no longer need uv or Python
+
+- Releases now also publish a standalone build per platform (`loopspec-<version>-<platform>.tar.gz` for `linux-x64`, `linux-arm64`, `macos-arm64`, `macos-x64`): a PyInstaller onedir with Python, the dependencies and the bundled resources. `checksums.txt` lists them too.
+- `install.sh` downloads and verifies the one for your platform, unpacks it to `~/.local/share/loopspec/<version>/` and links `~/.local/bin/loopspec` to it; it keeps the previous version. Where there is no standalone build (other platforms, musl-based Linux, a build that does not run on the machine, older releases) it falls back to the wheel with uv or pipx. New variables: `LOOPSPEC_INSTALL_METHOD` (`auto`, `binary`, `python`), `LOOPSPEC_INSTALL_DIR`, `LOOPSPEC_BIN_DIR`; none of them skips the checksum check.
+- `loopspec update` in a standalone install updates the same way, and reports `"installer": "binary"`. Installs made with uv or pipx keep updating with them.
+- Migration: re-run the install command to switch to the standalone build. If an older uv or pipx copy is first on your `PATH`, remove it (`uv tool uninstall loopspec` or `pipx uninstall loopspec`); the script warns about it.
+
 ### `loopspec change note` records know-how settled outside LoopSpec
 
 - New `loopspec change note -c <change> --problem <text> --solution <text> --by <who> [--link <url>]` appends one record (the problem met, the solution a human gave, who gave it, an optional link, and the date) to a new `External conclusions` section of the Change `state.md`. It only appends, validates its arguments, and fails with `change_not_found` or the new `change_archived`.

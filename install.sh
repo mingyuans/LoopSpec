@@ -7,12 +7,24 @@
 # version. Set LOOPSPEC_VERSION=1.0.3 to pin a version instead of taking the
 # latest release.
 #
+# By default it installs a standalone build (Python and dependencies included), so
+# neither uv nor Python has to be installed:
+#   ~/.local/share/loopspec/<version>/loopspec/loopspec   the program
+#   ~/.local/bin/loopspec                                 a link to it
+# Platforms without a standalone build (and releases that predate them) fall back to
+# the Python wheel, installed with uv or pipx. Environment variables:
+#   LOOPSPEC_VERSION         pin a stable version
+#   LOOPSPEC_INSTALL_METHOD  auto (default) | binary | python
+#   LOOPSPEC_INSTALL_DIR     where versions are unpacked (default ~/.local/share/loopspec)
+#   LOOPSPEC_BIN_DIR         where the `loopspec` link goes (default ~/.local/bin)
+#
 # Stable releases (X.Y.Z) only. Betas are opt-in through the installed CLI:
 #   loopspec update --beta
 #
 # Every download is verified against the release's checksums.txt before anything
 # is installed, and there is deliberately no way to skip that. Nothing here needs
-# sudo and nothing is written outside your uv/pipx tool directory.
+# sudo and nothing is written outside the install and bin directories above (or your
+# uv/pipx tool directory for the wheel).
 #
 # Everything lives in functions and main is called on the last line, so a
 # truncated download can never execute half an install.
@@ -42,6 +54,8 @@ VERSION_PATTERN='^[0-9]\{1,\}\.[0-9]\{1,\}\.[0-9]\{1,\}\([._-]\{0,1\}\(a\|b\|rc\
 # may be installed. A beta's tag (vX.Y.Z-beta) and package version (X.Y.Zb0)
 # differ, and installing one has to be a deliberate `loopspec update --beta`.
 STABLE_PATTERN='^[0-9]\{1,\}\.[0-9]\{1,\}\.[0-9]\{1,\}$'
+
+INSTALL_METHOD="${LOOPSPEC_INSTALL_METHOD:-auto}"
 
 log() {
 	printf '%s\n' "$*"
@@ -138,10 +152,10 @@ resolve_release() {
 # means.
 extract_checksum_line() {
 	checksums_file=$1
-	wheel_name=$2
+	entry_name=$2
 	output=$3
 
-	awk -v want="$wheel_name" '
+	awk -v want="$entry_name" '
 		{
 			name = $2
 			sub(/^\*/, "", name)       # sha256sum binary-mode marker
@@ -151,24 +165,226 @@ extract_checksum_line() {
 
 	matches=$(wc -l <"$output" | tr -d ' ')
 	if [ "$matches" -eq 0 ]; then
-		die "no checksum entry for $wheel_name in checksums.txt -- refusing to install unverified"
+		die "no checksum entry for $entry_name in checksums.txt -- refusing to install unverified"
 	fi
 	if [ "$matches" -gt 1 ]; then
-		die "$matches checksum entries for $wheel_name -- ambiguous, refusing to install"
+		die "$matches checksum entries for $entry_name -- ambiguous, refusing to install"
 	fi
 }
 
 verify_checksum() {
 	workdir=$1
+	sumfile=${2:-wheel.sha256}
 	if command -v sha256sum >/dev/null 2>&1; then
-		(cd "$workdir" && sha256sum -c wheel.sha256 >/dev/null) ||
+		(cd "$workdir" && sha256sum -c "$sumfile" >/dev/null) ||
 			die "checksum verification failed -- the downloaded wheel does not match the release"
 	elif command -v shasum >/dev/null 2>&1; then
-		(cd "$workdir" && shasum -a 256 -c wheel.sha256 >/dev/null) ||
+		(cd "$workdir" && shasum -a 256 -c "$sumfile" >/dev/null) ||
 			die "checksum verification failed -- the downloaded wheel does not match the release"
 	else
 		die "no sha256 tool found (need sha256sum or shasum) -- refusing to install unverified"
 	fi
+}
+
+# The platform suffix of the standalone asset (linux-x64, linux-arm64, macos-arm64,
+# macos-x64), or a failure when this machine has no standalone build. The Linux
+# builds link against glibc, so musl systems (Alpine) are reported as unsupported.
+detect_platform() {
+	os=$(uname -s 2>/dev/null || true)
+	arch=$(uname -m 2>/dev/null || true)
+	case "$os" in
+	Linux)
+		os=linux
+		if [ -e /lib/ld-musl-x86_64.so.1 ] || [ -e /lib/ld-musl-aarch64.so.1 ]; then
+			return 1
+		fi
+		;;
+	Darwin) os=macos ;;
+	*) return 1 ;;
+	esac
+	case "$arch" in
+	x86_64 | amd64) arch=x64 ;;
+	aarch64 | arm64) arch=arm64 ;;
+	*) return 1 ;;
+	esac
+	printf '%s-%s' "$os" "$arch"
+}
+
+# Whether checksums.txt lists exactly this asset (releases that predate the
+# standalone builds do not).
+has_checksum_entry() {
+	awk -v want="$2" '
+		{
+			name = $2
+			sub(/^\*/, "", name)
+			if (name == want) found = 1
+		}
+		END { exit !found }
+	' "$1"
+}
+
+# The archive is untrusted even after its checksum matched, so it is inspected
+# before anything is unpacked: every path stays below loopspec/, and only regular
+# files, directories and symlinks are allowed.
+check_archive() {
+	archive=$1
+	tar -tzf "$archive" 2>/dev/null | awk '
+		{
+			if (substr($0, 1, 1) == "/") bad = 1
+			n = split($0, parts, "/")
+			if (parts[1] != "loopspec") bad = 1
+			for (i = 1; i <= n; i++) if (parts[i] == "..") bad = 1
+		}
+		END { exit bad }
+	' || return 1
+	tar -tvzf "$archive" 2>/dev/null | awk '
+		{
+			kind = substr($1, 1, 1)
+			if (kind != "-" && kind != "d" && kind != "l") bad = 1
+		}
+		END { exit bad }
+	'
+}
+
+# Every symlink in the unpacked tree must stay inside loopspec/: not absolute, and
+# never climbing above the top directory.
+check_symlinks() {
+	stage=$1
+	find "$stage" -type l | while IFS= read -r link; do
+		printf '%s\t%s\n' "${link#"$stage"/}" "$(readlink "$link")"
+	done | awk -F'\t' '
+		{
+			n = split($1, here, "/")
+			depth = n - 1
+			if (substr($2, 1, 1) == "/") bad = 1
+			m = split($2, target, "/")
+			for (i = 1; i <= m; i++) {
+				if (target[i] == "..") {
+					depth--
+					if (depth < 1) bad = 1
+				} else if (target[i] != "." && target[i] != "") {
+					depth++
+				}
+			}
+		}
+		END { exit bad }
+	'
+}
+
+# The version directory the bin link currently points into, empty if none.
+current_version() {
+	target=$(readlink "$2/loopspec" 2>/dev/null || true)
+	case "$target" in
+	"$1"/*)
+		rest=${target#"$1"/}
+		printf '%s' "${rest%%/*}"
+		;;
+	esac
+}
+
+# Unpack the verified tarball as <install_dir>/<version>, check that it runs on this
+# machine, switch the bin link atomically and keep only the previous version.
+# Returns 2 when the program cannot run here (for example an older glibc), so the
+# caller can fall back; nothing is switched in that case.
+install_binary() {
+	tarball=$1
+	version=$2
+	install_dir="${LOOPSPEC_INSTALL_DIR:-$HOME/.local/share/loopspec}"
+	bin_dir="${LOOPSPEC_BIN_DIR:-$HOME/.local/bin}"
+
+	mkdir -p "$install_dir" "$bin_dir" || die "cannot create $install_dir and $bin_dir"
+	check_archive "$tarball" || die "the archive has unexpected contents -- refusing to install"
+	stage=$(mktemp -d "$install_dir/.$version.XXXXXX") ||
+		die "cannot write to $install_dir (set LOOPSPEC_INSTALL_DIR to a writable directory)"
+	tar -xzf "$tarball" -C "$stage" || {
+		rm -rf "$stage"
+		die "could not unpack $tarball"
+	}
+	check_symlinks "$stage" || {
+		rm -rf "$stage"
+		die "the archive has a symlink that leaves its directory -- refusing to install"
+	}
+	launcher_rel=loopspec/loopspec
+	[ -x "$stage/$launcher_rel" ] || {
+		rm -rf "$stage"
+		die "the archive has no loopspec program"
+	}
+	if ! "$stage/$launcher_rel" version >/dev/null 2>&1; then
+		rm -rf "$stage"
+		return 2
+	fi
+
+	previous=$(current_version "$install_dir" "$bin_dir")
+	dest="$install_dir/$version"
+	if [ -e "$dest" ]; then
+		mv "$dest" "$stage.old" || {
+			rm -rf "$stage"
+			die "could not replace $dest"
+		}
+	fi
+	mv "$stage" "$dest" || {
+		[ ! -e "$stage.old" ] || mv "$stage.old" "$dest"
+		rm -rf "$stage"
+		die "could not move the new version into place"
+	}
+	newlink="$bin_dir/.loopspec.new.$$"
+	rm -f "$newlink"
+	if ! ln -s "$dest/$launcher_rel" "$newlink" || ! mv -f "$newlink" "$bin_dir/loopspec"; then
+		rm -f "$newlink"
+		rm -rf "$dest"
+		[ ! -e "$stage.old" ] || mv "$stage.old" "$dest"
+		die "could not switch $bin_dir/loopspec to the new version"
+	fi
+	rm -rf "$stage.old"
+
+	for entry in "$install_dir"/*; do
+		name=${entry##*/}
+		printf '%s' "$name" | grep -q '^[0-9]\{1,\}\.[0-9]\{1,\}\.[0-9]\{1,\}\(b0\)\{0,1\}$' || continue
+		[ "$name" = "$version" ] || [ "$name" = "$previous" ] || rm -rf "$entry"
+	done
+}
+
+# Try the standalone build. Returns 0 when installed, 1 when none is available for
+# this machine or release (auto mode then falls back to the wheel). With
+# LOOPSPEC_INSTALL_METHOD=binary the same situations are errors. A failed download
+# or checksum is always an error, never a reason to try another way in.
+install_standalone() {
+	tmp=$1
+	version=$2
+
+	if ! platform=$(detect_platform); then
+		standalone_unavailable "there is no standalone build for $(uname -s) $(uname -m)"
+		return 1
+	fi
+	asset="loopspec-$version-$platform.tar.gz"
+	if ! has_checksum_entry "$tmp/checksums.txt" "$asset"; then
+		standalone_unavailable "release v$version has no standalone build ($asset)"
+		return 1
+	fi
+	log "Downloading $asset..."
+	fetch_to "$RELEASES/download/v$version/$asset" "$tmp/$asset" ||
+		die "could not download $RELEASES/download/v$version/$asset"
+	extract_checksum_line "$tmp/checksums.txt" "$asset" "$tmp/asset.sha256"
+	verify_checksum "$tmp" asset.sha256
+	log "Checksum verified."
+
+	status=0
+	install_binary "$tmp/$asset" "$version" || status=$?
+	case "$status" in
+	0) return 0 ;;
+	2)
+		standalone_unavailable "the standalone build does not run on this machine"
+		return 1
+		;;
+	*) exit "$status" ;;
+	esac
+}
+
+standalone_unavailable() {
+	if [ "$INSTALL_METHOD" = binary ]; then
+		die "$1 (LOOPSPEC_INSTALL_METHOD=binary)"
+	fi
+	log "$1; installing the Python package with uv or pipx instead."
 }
 
 # Installs from the local, already-verified file: letting the installer fetch the
@@ -182,10 +398,27 @@ install_wheel() {
 		log "Installing with pipx..."
 		pipx install --force "$wheel_path"
 	else
-		die "need uv or pipx to install, found neither.
+		die "need uv or pipx to install the Python package, found neither.
   Install uv:
     curl -LsSf https://astral.sh/uv/install.sh | sh
   ...then re-run this script."
+	fi
+}
+
+# After a standalone install: say what was installed, and flag a PATH that does not
+# reach it or an older loopspec (uv or pipx) that comes first.
+report_standalone() {
+	bin_dir="${LOOPSPEC_BIN_DIR:-$HOME/.local/bin}"
+	log "Installed: $("$bin_dir/loopspec" version)"
+	found=$(command -v loopspec 2>/dev/null || true)
+	if [ -z "$found" ]; then
+		log ""
+		log "$bin_dir is not on your PATH yet. Add it, then restart your shell:"
+		log "  export PATH=\"$bin_dir:\$PATH\""
+	elif [ "$found" != "$bin_dir/loopspec" ]; then
+		log ""
+		log "Note: $found comes first on your PATH and is not this install."
+		log "If it came from uv or pipx, remove it: uv tool uninstall loopspec / pipx uninstall loopspec"
 	fi
 }
 
@@ -215,6 +448,15 @@ main() {
 	version=$(resolve_release "$tmp")
 	wheel_name="loopspec-$version-py3-none-any.whl"
 	wheel_url="$RELEASES/download/v$version/$wheel_name"
+
+	case "$INSTALL_METHOD" in
+	auto | binary | python) ;;
+	*) die "LOOPSPEC_INSTALL_METHOD must be auto, binary or python, not '$INSTALL_METHOD'" ;;
+	esac
+	if [ "$INSTALL_METHOD" != python ] && install_standalone "$tmp" "$version"; then
+		report_standalone
+		return 0
+	fi
 
 	log "Downloading loopspec $version..."
 	fetch_to "$wheel_url" "$tmp/$wheel_name" || die "could not download $wheel_url"

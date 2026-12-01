@@ -12,7 +12,7 @@ from typing import Any
 import pytest
 from pytest_bdd import given, parsers, then, when
 
-from loopspec import self_update
+from loopspec import binary_install, cli, self_update
 from loopspec.self_update import (
     LATEST_CHECKSUMS_URL,
     RELEASES,
@@ -253,3 +253,65 @@ def stdout_contains(last_call: LastCall, text: str) -> None:
 @then("升级流程以仅检查模式被调用")
 def stub_called_in_check_mode(update_calls: list[dict[str, Any]]) -> None:
     assert len(update_calls) == 1 and update_calls[0]["check"] is True, update_calls
+
+
+# --- standalone (onedir) installs ----------------------------------------------------
+
+
+@pytest.fixture
+def standalone(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> binary_install.BinaryLayout:
+    """The CLI runs from a standalone install in a temporary directory, on linux-x64."""
+    layout = binary_install.BinaryLayout(tmp_path / "share", tmp_path / "bin" / "loopspec")
+    monkeypatch.setattr(cli, "_standalone_layout", lambda: layout)
+    monkeypatch.setattr(binary_install, "platform_tag", lambda *args: "linux-x64")
+    return layout
+
+
+def standalone_tarball(marker: bytes) -> bytes:
+    from tests.test_binary_install import tarball
+
+    return tarball([("loopspec/loopspec", b"#!/bin/sh\n" + marker, {"mode": 0o755})])
+
+
+def publish_standalone(site: ReleaseSite, version: str, *, tampered: bool = False) -> None:
+    """Latest release `version` with a linux-x64 asset whose checksum is in checksums.txt."""
+    tag = release_tag(version)
+    assert site.publish(tag, latest=True) == version
+    asset = f"loopspec-{version}-linux-x64.tar.gz"
+    payload = standalone_tarball(b"genuine")
+    line = f"{hashlib.sha256(payload).hexdigest()}  {asset}\n".encode()
+    for url in (f"{RELEASES}/download/{tag}/checksums.txt", LATEST_CHECKSUMS_URL):
+        site.routes[url] += line
+    site.routes[f"{RELEASES}/download/{tag}/{asset}"] = (
+        standalone_tarball(b"tampered") if tampered else payload
+    )
+
+
+@given(parsers.re(r'发布服务器的 Latest 正式版为 "(?P<version>[^"]+)" 且附带 linux-x64 独立安装包'))
+def latest_with_standalone(release_site: ReleaseSite, standalone, version: str) -> None:
+    publish_standalone(release_site, version)
+
+
+@given(
+    parsers.re(
+        r'发布服务器的 Latest 正式版为 "(?P<version>[^"]+)"，其 linux-x64 独立安装包与校验和不符'
+    )
+)
+def latest_with_tampered_standalone(release_site: ReleaseSite, standalone, version: str) -> None:
+    publish_standalone(release_site, version, tampered=True)
+
+
+@given(parsers.re(r'发布服务器的 Latest 正式版为 "(?P<version>[^"]+)" 但没有独立安装包'))
+def latest_without_standalone(release_site: ReleaseSite, standalone, version: str) -> None:
+    assert release_site.publish(release_tag(version), latest=True) == version
+
+
+@then(parsers.parse('独立安装的命令链接指向版本 "{version}"'))
+def link_points_to(standalone: binary_install.BinaryLayout, version: str) -> None:
+    assert standalone.link.is_symlink()
+    assert f"/{version}/loopspec/loopspec" in str(standalone.link.resolve())
+
+
+@then("独立安装的命令链接不存在")
+def link_absent(standalone: binary_install.BinaryLayout) -> None:
+    assert not standalone.link.exists() and not standalone.link.is_symlink()

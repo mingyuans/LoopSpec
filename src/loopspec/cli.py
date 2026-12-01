@@ -91,6 +91,16 @@ BetaOption = typer.Option(
 )
 
 
+def _standalone_layout():
+    """The standalone install this CLI runs from, or None when it was installed with uv/pipx."""
+
+    if not getattr(sys, "frozen", False):
+        return None
+    from . import binary_install
+
+    return binary_install.detect_layout(sys.executable)
+
+
 @app.command()
 def update(
     version: str | None = VersionOption,
@@ -117,6 +127,7 @@ def update(
             beta=beta,
             run=run,
             on_download=None if as_json else _announce_download,
+            layout=_standalone_layout(),
         )
     except LoopspecError as exc:
         _fail(exc, as_json)

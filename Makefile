@@ -1,4 +1,4 @@
-.PHONY: install install-local dev test test-bdd test-llm docs-check build lint clean release-dry-run
+.PHONY: build-binary install install-local dev test test-bdd test-llm docs-check build lint clean release-dry-run
 
 install:
 	uv sync
@@ -36,6 +36,12 @@ lint:
 
 build:
 	uv build
+
+# The standalone (PyInstaller onedir) asset for this platform, built from the wheel in
+# dist/ and smoke-tested. Needs LOOPSPEC_BUILD_VERSION and a prior `make build`:
+#   LOOPSPEC_BUILD_VERSION=1.2.0 make build && LOOPSPEC_BUILD_VERSION=1.2.0 make build-binary
+build-binary:
+	sh scripts/build_binary.sh
 
 # Build the working tree and install the resulting wheel as the global `loopspec`
 # command -- what install.sh does to a released wheel, done to local sources. It
