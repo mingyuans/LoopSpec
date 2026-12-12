@@ -160,6 +160,7 @@ def test_change_state_holds_no_plan_pointers():
         "created": "t",
         "baseline": None,
         "repository": None,
+        "registry": None,
     }
     for value in (
         {"active_plan": "001"},

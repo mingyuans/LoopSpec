@@ -473,9 +473,9 @@ def test_node_instructions_resolve_one_lock_per_response(
     calls = []
     original = workflow_runtime.definition_bundle
 
-    def counting(path: Path):  # type: ignore[no-untyped-def]
+    def counting(path: Path, change=None):  # type: ignore[no-untyped-def]
         calls.append(path)
-        return original(path)
+        return original(path, change)
 
     monkeypatch.setattr(workflow_runtime, "definition_bundle", counting)
     code, body = invoke(home, "node", "instructions", "-c", "AFD1111", "-n", "be/tests/check")

@@ -58,7 +58,13 @@ def create(home: Path, name: str) -> dict:
             CHANGE_STATE_TEMPLATE.encode(),
             exclusive=True,
         )
-    write_state(root, ChangeState(change_name=name, created=now()), exclusive=True)
+    from .registry_store import current_pin
+
+    write_state(
+        root,
+        ChangeState(change_name=name, created=now(), registry=current_pin(home)),
+        exclusive=True,
+    )
     return {
         "changeName": name,
         "changeRoot": str(root.absolute()),

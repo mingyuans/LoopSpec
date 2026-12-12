@@ -185,6 +185,7 @@ repository: /path/to/project
 | `change_name` | 字符串 | 是 | - | 等于目录名。 |
 | `created` | 时间 | 是 | - | 创建时间。 |
 | `baseline` | 完整 Commit 哈希或 null | 否 | `null` | 第一次 `plan create` 时固定，之后不变；所有 Plan 以它计算 Diff。 |
+| `registry` | 对象或不存在 | 否 | 不存在 | registry 模式下 Change 创建时所用的 registry 版本（`url`、`path`、`commit`、`tag`、`files_digest`）。它的 Plan 从该 commit 的快照读取 Fragment、模板与保障规则，之后的 `registry apply` 不影响它。`registry apply` 会把尚无该字段的 Change 固定为被替换的旧 lock 版本；字段不存在时使用当前 lock。 |
 | `repository` | 路径或 null | 否 | `null` | 与基线一起固定的仓库根目录；每次计算 Diff 都会核对。 |
 
 ## 重做记录

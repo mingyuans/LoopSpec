@@ -244,7 +244,7 @@ def resource_text(loaded: LoadedPlan, path: str, bundle: ResourceBundle | None =
     Pass one `bundle` for every resource of a response so they come from one lock.
     """
     if bundle is None:
-        bundle = definition_bundle(loaded.home)
+        bundle = definition_bundle(loaded.home, loaded.change.state)
     try:
         return bundle.read(relative_path(path)).decode("utf-8")
     except UnicodeError as exc:
@@ -296,7 +296,7 @@ def instructions(loaded: LoadedPlan, identity: str) -> dict:
         )
     graph = {item.id: set(item.requires) for item in loaded.spec.nodes}
     deps = ancestors(graph, identity)
-    bundle = definition_bundle(loaded.home)
+    bundle = definition_bundle(loaded.home, loaded.change.state)
     name, plan = loaded.name, loaded.plan_id
     result = {
         **entry,

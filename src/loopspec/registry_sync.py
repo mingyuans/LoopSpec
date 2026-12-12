@@ -38,7 +38,7 @@ from .registry_store import (
     local_conflicts,
     lock_bytes,
     materialize,
-    owning_key,
+    pin_from_lock,
     read_lock,
     read_remote,
     same_source,
@@ -57,7 +57,7 @@ from .workflow_io import (
     write_json,
     write_lock,
 )
-from .workflow_models import AssuranceRules, StrictModel
+from .workflow_models import AssuranceRules, ChangeState, StrictModel
 
 CACHE = ".cache/registry"
 PLAN_FILE = CACHE + "/plan.json"
@@ -172,53 +172,55 @@ def _up_to_date(home: Path, spec: RegistrySpec, lock: RegistryLock) -> dict:
     }
 
 
-def _plan_references(home: Path) -> dict[str, list[str]]:
-    """Definition files referenced by the approved Plans of open changes, by change."""
+def _open_changes(home: Path) -> Iterator[tuple[str, Path, ChangeState]]:
+    """The readable Changes of the project: name, directory and state."""
     from .workflow_state import changes_dir, open_change
 
-    references: dict[str, list[str]] = {}
     try:
         parent = home / changes_dir(home)
     except WorkflowError:
-        return references
+        return
     if not parent.is_dir() or parent.is_symlink():
-        return references
+        return
     for name in sorted(os.listdir(parent)):
         try:
             ctx = open_change(home, name)
-            plan_id = ctx.active_plan()
-            if plan_id is None:
-                continue
-            nodes = ctx.documents()[plan_id].spec.nodes
         except WorkflowError:
             continue
-        paths: set[str] = set()
-        for node in nodes:
-            paths.update(p for p in (node.instruction, node.template) if p)
-            if node.gate:
-                if node.gate.assurance:
-                    paths.add(node.gate.assurance)
-                if node.gate.templates:
-                    paths.update((node.gate.templates.pass_, node.gate.templates.fail))
-        references[name] = sorted(paths)
-    return references
+        yield name, ctx.root, ctx.state
 
 
-def _broken_references(home: Path, files: dict[str, str]) -> list[dict]:
-    """Active Plan resources that the given registry file table would no longer provide."""
-    keys = {definition_key(path) for path in files}
-    broken = []
-    for change, paths in _plan_references(home).items():
-        for path in paths:
-            key = owning_key(path)
-            if key is None:
-                continue
-            if key in keys:
-                if path not in files:
-                    broken.append({"change": change, "path": path})
-            elif not os.path.lexists(home / path):
-                broken.append({"change": change, "path": path})
-    return broken
+def _unpinned_changes(home: Path) -> list[str]:
+    return [name for name, _, state in _open_changes(home) if state.registry is None]
+
+
+def _pin_open_changes(home: Path, found: LockFile | None) -> tuple[list[str], list[str]]:
+    """Fix every Change that has no registry version to the lock being replaced.
+
+    Done before the new lock is written, so Changes created earlier keep resolving their
+    Fragments from the version they were planned with; re-running after a failure pins
+    the same version again. Returns the pinned and the (unpinnable) unpinned names.
+    """
+    from .workflow_state import read_state, write_state
+
+    pending = _unpinned_changes(home)
+    if not pending:
+        return [], []
+    if found is None or not isinstance(found.lock, RegistryLock):
+        # No lock means the Changes never used registry definitions; a legacy lock has no
+        # single version to pin.
+        return [], pending if found is not None else []
+    pin = pin_from_lock(found.lock)
+    pinned: list[str] = []
+    for name, root, _ in _open_changes(home):
+        if name not in pending:
+            continue
+        with write_lock(root):
+            state = read_state(root)
+            if state.registry is None:
+                write_state(root, state.model_copy(update={"registry": pin}))
+        pinned.append(name)
+    return pinned, []
 
 
 def _definition_errors(bundle: DefinitionBundle) -> list[tuple[str, WorkflowError]]:
@@ -369,6 +371,12 @@ def _build_plan(
         entries.append(PlanEntry(path=path, status=status, base=old, upstream=new))
     if entries and lock is not None and not base_available:
         warnings.append("无法取得当前 lock 版本的内容，修改与删除的文件只能对比 hash")
+    unpinned = _unpinned_changes(home) if entries else []
+    if unpinned and isinstance(lock, RegistryLock):
+        warnings.append(
+            "以下 change 尚未记录 registry 版本，apply 时会固定为当前 lock 的版本"
+            "（apply 后它们不受本次同步影响）：" + "、".join(unpinned)
+        )
     migration = isinstance(lock, RegistryLockV1)
     if migration:
         warnings.append(
@@ -431,7 +439,7 @@ def _build_plan(
         "definitions": definitions,
         "files": files,
         "localConflicts": local_conflicts(home, upstream_keys),
-        "brokenReferences": _broken_references(home, upstream),
+        "brokenReferences": [],
         "warnings": warnings,
         "nextSteps": [f"loopspec registry apply --plan {plan.plan_id}"],
     }
@@ -496,14 +504,7 @@ def apply(home: Path, plan_id: str) -> dict:
             raise WorkflowError(
                 project.code, f"同步后项目配置无法满足：{project.message}", project.fix
             ) from project
-        broken = _broken_references(home, plan.files)
-        if broken:
-            listed = "、".join(f"{item['change']}:{item['path']}" for item in broken)
-            raise WorkflowError(
-                "registry_breaks_running_plan",
-                "同步会删除进行中 Plan 引用的资源：" + listed,
-                "先完成或归档这些 change，或在 registry 中保留这些资源后重新 update。",
-            )
+        pinned, unpinned = _pin_open_changes(home, read_lock(home))
         atomic_write(home, LOCK_FILE, data)
         _remove_plan(home)
     return {
@@ -515,5 +516,7 @@ def apply(home: Path, plan_id: str) -> dict:
         "modified": [e.path for e in plan.entries if e.status == "modified"],
         "deleted": [e.path for e in plan.entries if e.status == "deleted"],
         "lock": LOCK_FILE,
+        "pinnedChanges": pinned,
+        "unpinnedChanges": unpinned,
         "nextSteps": [],
     }

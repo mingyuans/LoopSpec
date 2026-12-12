@@ -41,7 +41,7 @@ from .workflow_io import (
     read_bytes,
     relative_path,
 )
-from .workflow_models import StrictModel
+from .workflow_models import ChangeRegistryPin, ChangeState, StrictModel
 from .workflow_yaml import MAX_DOCUMENT_BYTES, parse_yaml
 
 STORE_ENV = "LOOPSPEC_REGISTRY_STORE"
@@ -571,16 +571,130 @@ def bundle_for(home: Path, pin: Pin, *, snapshot: Path | None = None) -> Definit
 
 
 _SNAPSHOTS: dict[tuple[str, str], Path] = {}
+_PINNED: dict[tuple[str, str], tuple[Path, dict[str, str]]] = {}
 
 
-def definition_bundle(home: Path) -> ResourceBundle:
-    """The bundle every definition read goes through (catalog, runtime, assurance)."""
+def files_digest(files: dict[str, str]) -> str:
+    """sha256 of the canonical file table: what a Change pin records of its commit."""
+    return hashlib.sha256(canonical(files)).hexdigest()
+
+
+def pin_from_lock(lock: RegistryLock) -> ChangeRegistryPin:
+    return ChangeRegistryPin(
+        url=lock.registry.url,
+        path=lock.registry.path,
+        commit=lock.commit,
+        tag=lock.tag,
+        files_digest=files_digest(lock.files),
+    )
+
+
+def current_pin(home: Path) -> ChangeRegistryPin | None:
+    """The pin a Change created now gets: the project's lock, when it has a usable one."""
+    spec = registry_spec(home)
+    if spec is None:
+        return None
+    found = read_lock(home)
+    if found is None or not isinstance(found.lock, RegistryLock):
+        return None
+    if not same_source(spec, found.lock.registry):
+        return None
+    return pin_from_lock(found.lock)
+
+
+def materialize_pinned(pin: ChangeRegistryPin) -> tuple[Path, dict[str, str]]:
+    """The verified snapshot of a Change's pinned commit and its file table.
+
+    A published snapshot is trusted only when its manifest matches the pin's digest; a
+    missing one is fetched by commit and its tree must hash to the same digest.
+    """
+    spec = pin.spec
+    root = store_root()
+    _private_dir(root)
+    source = root / source_id(spec)
+    _private_dir(source)
+    target = source / pin.commit
+    if os.path.lexists(target):
+        try:
+            manifest = SnapshotManifest.model_validate_json(read_bytes(target, SNAPSHOT_FILE))
+        except (WorkflowError, ValueError, ValidationError) as exc:
+            raise _corrupt(target) from exc
+        if (
+            manifest.url != spec.url
+            or manifest.path != spec.path
+            or manifest.commit != pin.commit
+            or files_digest(manifest.files) != pin.files_digest
+        ):
+            raise _corrupt(target)
+        _verify(target, spec, pin.commit, manifest.files)
+        return target, dict(manifest.files)
+    _, scratch = _workdir(spec)
+    try:
+        repo = RegistryRepo(
+            scratch / "work", spec, object_format=_object_format(pin.commit)
+        )
+        repo.fetch_commit(pin.commit, None)
+        content = repo.read_tree(pin.commit).files
+    finally:
+        shutil.rmtree(scratch, ignore_errors=True)
+    files = {path: byte_hash(data) for path, data in content.items()}
+    if files_digest(files) != pin.files_digest:
+        raise WorkflowError(
+            "registry_lock_mismatch",
+            "registry 中该版本的内容与 change 记录的 registry 版本不一致",
+            "确认 change 的 .workflow.yaml 未被误改，或该 commit 在远端未被改写。",
+        )
+    return materialize(spec, pin.commit, None, files, content), files
+
+
+def definition_bundle(home: Path, change: ChangeState | None = None) -> ResourceBundle:
+    """The bundle every definition read goes through (catalog, runtime, assurance).
+
+    With a `change` that carries a registry pin, definitions come from that commit's
+    snapshot instead of the project's current lock.
+    """
     spec = registry_spec(home)
     if spec is None:
         return ResourceBundle(home)
-    pin = pinned(home, spec)
-    key = (os.path.abspath(home), pin.raw_hash)
+    if change is not None and change.registry is not None:
+        pin = change.registry
+        key = (
+            os.path.abspath(home),
+            "\n".join(("pin", pin.url, pin.path or "", pin.commit, pin.files_digest)),
+        )
+        cached = _PINNED.get(key)
+        if cached is None:
+            cached = materialize_pinned(pin)
+            _PINNED[key] = cached
+        snapshot, files = cached
+        value = Pin(pin.spec, pin.commit, pin.tag, files, pin.files_digest)
+        return bundle_for(home, value, snapshot=snapshot)
+    pin_now = pinned(home, spec)
+    key = (os.path.abspath(home), pin_now.raw_hash)
     snapshot = _SNAPSHOTS.get(key)
-    bundle = bundle_for(home, pin, snapshot=snapshot)
+    bundle = bundle_for(home, pin_now, snapshot=snapshot)
     _SNAPSHOTS[key] = bundle.snapshot
     return bundle
+
+
+def referenced_commits(home: Path) -> set[str]:
+    """Commits whose snapshots must be kept: the lock's and every Change pin's."""
+    from .workflow_state import changes_dir, open_change
+
+    keep: set[str] = set()
+    found = read_lock(home)
+    if found is not None:
+        keep.add(found.lock.commit)
+    try:
+        parent = home / changes_dir(home)
+        names = sorted(os.listdir(parent)) if parent.is_dir() and not parent.is_symlink() else []
+    except WorkflowError:
+        names = []
+    for name in names:
+        try:
+            state = open_change(home, name).state
+        except WorkflowError:
+            continue
+        if state.registry is not None:
+            keep.add(state.registry.commit)
+    return keep

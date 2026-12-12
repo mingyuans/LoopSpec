@@ -81,12 +81,28 @@ def vendored_profile(home: Path, name: str) -> None:
     (home / "profiles" / f"{name}.yaml").write_text("vendored\n")
 
 
+@given(parsers.parse('注册表发布了把 "{relative}" 改写为 "{text}" 的 "{tag}"'))
+def registry_rewrites_file(
+    registry_source: dict[str, Path], relative: str, text: str, tag: str
+) -> None:
+    registry = registry_source["path"]
+    (registry / relative).write_text(text + "\n")
+    commit(registry, f"rewrite {relative}", tag=tag)
+
+
 # --- when -----------------------------------------------------------------------------
 
 
 @when("用户检查注册表更新")
 def check_update(run_cli: RunCli, last_call: LastCall) -> None:
     last_call.outcome = run_cli("registry", "update")
+
+
+@when("用户应用最新的注册表同步计划")
+def apply_latest(run_cli: RunCli, last_call: LastCall) -> None:
+    planned = run_cli("registry", "update")
+    assert planned.code == 0, planned.data
+    last_call.outcome = run_cli("registry", "apply", "--plan", planned.data["planId"])
 
 
 @when(parsers.parse('用户获取节点 "{node}" 的指令'))
@@ -128,3 +144,9 @@ def instruction_matches_registry(
 ) -> None:
     expected = (registry_source["path"] / relative).read_text()
     assert outcome_of(last_call).data["instruction"] == expected
+
+
+@then(parsers.parse('返回的指令不是 "{text}"'))
+def instruction_is_not(last_call: LastCall, text: str) -> None:
+    instruction = outcome_of(last_call).data["instruction"]
+    assert instruction.strip() and instruction.strip() != text
