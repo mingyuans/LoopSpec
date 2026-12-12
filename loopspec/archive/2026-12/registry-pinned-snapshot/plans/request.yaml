@@ -1,0 +1,11 @@
+based_on: large-feature
+flow:
+- id: design
+  use: design
+  requires: []
+- id: be
+  use: backend-implementation
+  requires: [design]
+- id: assurance
+  use: change-assurance
+  requires: [be]
