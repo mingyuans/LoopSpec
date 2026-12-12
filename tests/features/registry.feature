@@ -44,6 +44,18 @@
     那么 命令成功
     并且 返回的指令与注册表中 "fragments/requirements/proposal.instruction.md" 一致
 
+  场景: 注册表升级后，进行中的需求仍读取创建时的版本
+    假如 工作流 home 配置了打过 "v1.0.0" 标签的本地注册表
+    并且 已生成一份注册表同步计划
+    并且 该同步计划已被应用
+    并且 需求 "AFD1111" 已确认一份只含需求与设计的 Plan
+    并且 注册表发布了把 "fragments/requirements/proposal.instruction.md" 改写为 "changed upstream" 的 "v1.1.0"
+    当 用户应用最新的注册表同步计划
+    那么 命令成功
+    当 用户获取节点 "requirements/proposal" 的指令
+    那么 命令成功
+    并且 返回的指令不是 "changed upstream"
+
   场景: 项目内存在与注册表同名的定义时报错，删除后恢复
     假如 工作流 home 配置了打过 "v1.0.0" 标签的本地注册表
     并且 已生成一份注册表同步计划

@@ -25,7 +25,9 @@ from .workflow_state import LoadedPlan
 
 def live_rules(loaded: LoadedPlan) -> AssuranceRules:
     rules = assurance_rules(
-        definition_bundle(loaded.home), loaded.spec.nodes, project_constraints(loaded.home)
+        definition_bundle(loaded.home, loaded.change.state),
+        loaded.spec.nodes,
+        project_constraints(loaded.home),
     )
     if rules is None:
         raise WorkflowError("assurance_missing", "Plan 与项目都没有配置保障规则")

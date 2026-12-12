@@ -86,6 +86,8 @@ def render_apply(payload: dict) -> str:
     body = fields(rows)
     for key in ("added", "modified", "deleted"):
         body += [f"{key}:", *bullet(payload.get(key, []), "  ")]
+    for key in ("pinnedChanges", "unpinnedChanges"):
+        body += [f"{key}:", *bullet(payload.get(key, []), "  ")]
     lines = section("=== REGISTRY APPLIED ===", PROMPT_APPLIED, body)
     lines += steps(payload.get("nextSteps", []))
     return join(lines)
@@ -108,5 +110,16 @@ UPDATE = Report(
     ),
 )
 APPLY = Report(
-    render_apply, frozenset({*APPLY_FIELDS, "added", "modified", "deleted", "nextSteps"})
+    render_apply,
+    frozenset(
+        {
+            *APPLY_FIELDS,
+            "added",
+            "modified",
+            "deleted",
+            "pinnedChanges",
+            "unpinnedChanges",
+            "nextSteps",
+        }
+    ),
 )

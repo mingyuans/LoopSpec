@@ -129,7 +129,7 @@ def validate(home: Path, name: str, path: str) -> dict:
                 "没有已确认的 Plan，请求不能带 base_revision",
                 "删除 base_revision。",
             )
-        compiled = compile_request(home, request)
+        compiled = compile_request(home, request, ctx.state)
         return {
             **compiled.result(),
             "mode": "plan",
@@ -145,7 +145,7 @@ def validate(home: Path, name: str, path: str) -> dict:
             "修订请求的 base_revision 必须等于当前修订",
             f"当前修订为 {meta.revision}。",
         )
-    compiled = compile_request(home, request)
+    compiled = compile_request(home, request, ctx.state)
     rerun, added = frozen_check(loaded, compiled.spec)
     return {
         **compiled.result(),
@@ -186,7 +186,7 @@ def create(home: Path, name: str, path: str, note: str | None = None) -> dict:
                 "plan approve -f 确认；"
                 f"任务已变化时先取得人同意，再 plan archive -c {name} -p {active}。",
             )
-        compiled = compile_request(home, request)
+        compiled = compile_request(home, request, ctx.state)
         draft = ctx.open_plan()
         if draft is not None:
             document = ctx.documents()[draft]
@@ -320,7 +320,9 @@ def approve(home: Path, name: str, plan_id: str, expected: str, path: str | None
             return approved(ctx, document, already=True, rerun=[])
         # Recompile against current Fragments and config: what is approved is what was shown.
         compiled = compile_request(
-            home, PlanRequest(based_on=document.spec.based_on, flow=document.spec.flow)
+            home,
+            PlanRequest(based_on=document.spec.based_on, flow=document.spec.flow),
+            ctx.state,
         )
         if expected != meta.digest or compiled.digest != meta.digest:
             raise WorkflowError(
@@ -345,7 +347,7 @@ def approve_revision(ctx: ChangeContext, plan_id: str, path: str, expected: str)
     settle(loaded)
     meta = loaded.document.meta
     request = load_request(ctx.home, path)
-    compiled = compile_request(ctx.home, request)
+    compiled = compile_request(ctx.home, request, ctx.state)
     if compiled.digest == meta.digest:
         if expected != meta.digest:
             raise WorkflowError("plan_changed", "摘要与已确认的 Plan 不一致")

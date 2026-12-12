@@ -4,9 +4,9 @@ from __future__ import annotations
 
 from typing import Literal
 
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 
-from .models import KEBAB_RE, GateOutputs, GateTemplates
+from .models import KEBAB_RE, GateOutputs, GateTemplates, RegistrySpec, check_tag
 
 CHANGE_RE = r"^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$"
 PLAN_RE = r"^[0-9]{3}$"
@@ -211,6 +211,36 @@ class PlanDocument(StrictModel):
     spec: PlanSpec
 
 
+class ChangeRegistryPin(StrictModel):
+    """The registry version a Change was created under (kept in `.workflow.yaml`).
+
+    Its Plans resolve Fragments and templates from this commit's snapshot, so a later
+    registry sync only affects Changes created afterwards. `files_digest` is the sha256 of
+    the canonical file table of that commit, which authenticates the snapshot without
+    storing the table.
+    """
+
+    url: str
+    path: str | None = None
+    commit: str = Field(pattern=r"^([0-9a-f]{40}|[0-9a-f]{64})$")
+    tag: str | None = None
+    files_digest: str = Field(pattern=DIGEST_RE)
+
+    @model_validator(mode="after")
+    def valid_source(self) -> ChangeRegistryPin:
+        RegistrySpec(url=self.url, path=self.path)
+        return self
+
+    @field_validator("tag")
+    @classmethod
+    def valid_tag(cls, value: str | None) -> str | None:
+        return None if value is None else check_tag(value)
+
+    @property
+    def spec(self) -> RegistrySpec:
+        return RegistrySpec(url=self.url, path=self.path)
+
+
 class ChangeState(StrictModel):
     """`changes/<name>/.workflow.yaml`: only what belongs to the Change itself.
 
@@ -223,6 +253,8 @@ class ChangeState(StrictModel):
     created: str
     baseline: str | None = Field(default=None, pattern=r"^([0-9a-f]{40}|[0-9a-f]{64})$")
     repository: str | None = None
+    #: Absent in Changes made before registry pinning and in non-registry projects.
+    registry: ChangeRegistryPin | None = None
 
     @model_validator(mode="after")
     def pinned_together(self) -> ChangeState:

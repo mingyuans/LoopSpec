@@ -186,6 +186,7 @@ repository: /path/to/project
 | `created` | timestamp | yes | - | Creation time. |
 | `baseline` | full commit hash or null | no | `null` | Fixed on the first `plan create`, never changed; every Plan diffs against it. |
 | `repository` | path or null | no | `null` | Repository root fixed with the baseline; checked on every diff. |
+| `registry` | object or absent | no | absent | The registry version (`url`, `path`, `commit`, `tag`, `files_digest`) a registry-mode Change was created under. Its Plans read Fragments, templates and assurance rules from that commit's snapshot, so a later `registry apply` does not affect it. `registry apply` pins Changes that lack it to the lock it replaces; absent means the current lock is used. |
 
 ## Rework records
 

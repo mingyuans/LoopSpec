@@ -270,7 +270,7 @@ loopspec graph -c <change> [--plan <id>] [--output <file>] [--no-open] [--json]
 loopspec registry update [--full] [--json]
 ```
 
-按 `config.yaml` 的 `registry` 规划 `registry.lock.yaml` 的更新，从不写 lock，项目内只写 `<home>/.cache/registry/`。先用 `git ls-remote` 解析目标（`latest` 或固定 tag）：新格式锁的 commit 与 tag 都已是目标时直接返回 `upToDate: true`；固定 tag 且已锁定时完全不执行 git。否则从 git 读取目标 commit 的定义树（私有裸仓库，从不 checkout），把它发布为全局存储中的快照，与当前 lock 逐文件比对：每个文件的 `status` 为 `added`、`modified` 或 `deleted`。旧格式锁总是生成计划（`migration: true`）。返回 `registry`、`upToDate`、`baseCommit`、`baseTag`、`upstreamCommit`、`upstreamTag`、`baseAvailable`（能否给出当前版本的内容）、`migration`、`sourceChanged` 与 `previousRegistry`（lock 来源与配置不同时为旧来源，需单独确认）、`planId`、`definitions`（每项含 `kind`、`name`、`change`）、`files`（每项含 `path`、`status`、`upstreamPath`、`basePath`，指向全局存储中已校验的文件，供审阅 diff）、`localConflicts`（目标版本中与项目内定义同名的路径）、`brokenReferences`（进行中的 Plan 引用、但目标版本不再提供的资源，每项含 `change` 与 `path`）、`warnings` 与 `nextSteps`。`--full` 跳过版本预检，总是生成计划。需要 `PATH` 中有 `git`。参数：`--full`、`--json`、`--home`。
+按 `config.yaml` 的 `registry` 规划 `registry.lock.yaml` 的更新，从不写 lock，项目内只写 `<home>/.cache/registry/`。先用 `git ls-remote` 解析目标（`latest` 或固定 tag）：新格式锁的 commit 与 tag 都已是目标时直接返回 `upToDate: true`；固定 tag 且已锁定时完全不执行 git。否则从 git 读取目标 commit 的定义树（私有裸仓库，从不 checkout），把它发布为全局存储中的快照，与当前 lock 逐文件比对：每个文件的 `status` 为 `added`、`modified` 或 `deleted`。旧格式锁总是生成计划（`migration: true`）。返回 `registry`、`upToDate`、`baseCommit`、`baseTag`、`upstreamCommit`、`upstreamTag`、`baseAvailable`（能否给出当前版本的内容）、`migration`、`sourceChanged` 与 `previousRegistry`（lock 来源与配置不同时为旧来源，需单独确认）、`planId`、`definitions`（每项含 `kind`、`name`、`change`）、`files`（每项含 `path`、`status`、`upstreamPath`、`basePath`，指向全局存储中已校验的文件，供审阅 diff）、`localConflicts`（目标版本中与项目内定义同名的路径）、`brokenReferences`（恒为空，为兼容保留：进行中的 Change 固定在自己的版本上）、`warnings` 与 `nextSteps`。`--full` 跳过版本预检，总是生成计划。需要 `PATH` 中有 `git`。参数：`--full`、`--json`、`--home`。
 
 ## loopspec registry apply
 
@@ -278,7 +278,7 @@ loopspec registry update [--full] [--json]
 loopspec registry apply --plan <planId> [--json]
 ```
 
-在人确认后应用最近一次 `registry update` 的计划，只写 `registry.lock.yaml`。计划 ID 不一致、`config.yaml` 的 registry 或 lock 在计划生成后被改动、计划被篡改时返回 `registry_plan_stale`。写入前依次检查：项目内与目标版本同名的定义（`registry_local_conflict`）；目标版本与本地定义能否全部加载（同步前已失效的本地定义不阻塞）；`workflow.required_fragments` 与 `workflow.assurance_rules` 是否仍可满足（`project_constraint` 等）；进行中的 Plan 引用的资源是否仍存在（`registry_breaks_running_plan`）。任何一项失败都不写 lock。返回 `applied`、`upstreamCommit`、`upstreamTag`、`migration`、`added`、`modified`、`deleted` 与 `lock`。写入会立即影响执行中的 Plan。与 `registry update` 及 registry 模式下的 `profile save` 共用项目级写锁。参数：`--plan`、`--json`、`--home`。
+在人确认后应用最近一次 `registry update` 的计划，只写 `registry.lock.yaml`。计划 ID 不一致、`config.yaml` 的 registry 或 lock 在计划生成后被改动、计划被篡改时返回 `registry_plan_stale`。写入前依次检查：项目内与目标版本同名的定义（`registry_local_conflict`）；目标版本与本地定义能否全部加载（同步前已失效的本地定义不阻塞）；`workflow.required_fragments` 与 `workflow.assurance_rules` 是否仍可满足（`project_constraint` 等）。任何一项失败都不写 lock。写 lock 之前，把尚无 registry 版本的 Change 固定为被替换的旧 lock 版本，因此 apply 不影响更早创建的 Change。返回 `applied`、`upstreamCommit`、`upstreamTag`、`migration`、`added`、`modified`、`deleted`、`pinnedChanges`、`unpinnedChanges`（旧 lock 没有单一版本而无法固定的 Change）与 `lock`。写入只影响之后创建的 Change；已有 Change 继续按 `.workflow.yaml` 记录的 registry 版本解析 Fragment。与 `registry update` 及 registry 模式下的 `profile save` 共用项目级写锁。参数：`--plan`、`--json`、`--home`。
 
 ## loopspec memory list
 
@@ -385,7 +385,6 @@ loopspec memory show <topic> [--json]
 | `registry_lock_mismatch` | lock 的来源与 `config.yaml` 不一致，lock 的 tag 在 registry 中不指向 lock 的 commit，或该 commit 的内容与 lock 记录的 hash 不一致。 |
 | `registry_local_conflict` | 项目内存在与 registry 同名的 Fragment 或 Profile。 |
 | `registry_store_corrupt` | 全局存储中的快照与 lock 不一致（被改动或缺文件）。 |
-| `registry_breaks_running_plan` | 应用计划会删除进行中 Plan 引用的资源。 |
 | `update_invalid_version` | `update` 收到或读到的版本号不是合法的 Release 版本，或 `--beta` 与 `--version` 同时使用。 |
 | `update_fetch_failed` | `update` 无法下载 Release 文件：网络错误、超时、超过大小上限、非 https 地址，`checksums.txt` 中没有 wheel，或（带 `--beta` 时）`releases.atom` 订阅源中没有合法的 Release tag。 |
 | `update_verify_failed` | wheel 在 `checksums.txt` 中不是恰好一行，SHA256 不一致，或某个 tag 的 `checksums.txt` 中的版本与 tag 不符；未安装任何内容。 |

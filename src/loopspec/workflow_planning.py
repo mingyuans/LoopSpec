@@ -15,6 +15,7 @@ from .workflow_io import ResourceBundle, digest, relative_path
 from .workflow_models import (
     AssuranceRule,
     AssuranceRules,
+    ChangeState,
     FragmentRef,
     PlanRequest,
     PlanSpec,
@@ -174,8 +175,12 @@ def load_request(home: Path, path: str) -> PlanRequest:
     return ResourceBundle(home).model(relative_path(path), PlanRequest)
 
 
-def compile_request(home: Path, request: PlanRequest) -> CompiledSpec:
-    catalog = WorkflowCatalog(home)
+def compile_request(
+    home: Path, request: PlanRequest, change: ChangeState | None = None
+) -> CompiledSpec:
+    from .registry_store import definition_bundle
+
+    catalog = WorkflowCatalog(home, definition_bundle(home, change))
     if request.based_on:
         catalog.profile(request.based_on)
     project = project_constraints(home)

@@ -88,7 +88,11 @@ def read_state(root: Path) -> ChangeState:
 
 
 def write_state(root: Path, state: ChangeState, *, exclusive: bool = False) -> None:
-    write_yaml(root, STATE_FILE, state.model_dump(), exclusive=exclusive)
+    document = state.model_dump()
+    if document.get("registry") is None:
+        # Keep the file readable by releases that predate registry pinning.
+        document.pop("registry", None)
+    write_yaml(root, STATE_FILE, document, exclusive=exclusive)
 
 
 def read_plan(root: Path, plan_id: str) -> PlanDocument:

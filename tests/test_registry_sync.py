@@ -12,8 +12,10 @@ import yaml
 
 from loopspec import registry_git, registry_store
 from loopspec.errors import WorkflowError
+from loopspec.registry_store import referenced_commits
 from loopspec.registry_sync import CACHE, LOCK_FILE, PLAN_FILE, apply, update
 from loopspec.workflow_io import write_lock
+from loopspec.workflow_state import read_state, write_state
 from tests.registry_helpers import (
     add_fragment,
     commit,
@@ -22,7 +24,7 @@ from tests.registry_helpers import (
     sync,
     url,
 )
-from tests.workflow_helpers import DOCS_FLOW, create_approved
+from tests.workflow_helpers import CHANGE, DOCS_FLOW, create_approved, loaded, new_change
 
 DESIGN = "fragments/design/design.instruction.md"
 BUGFIX = "profiles/bugfix.yaml"
@@ -54,6 +56,14 @@ def untracked(home: Path) -> list[str]:
         for line in out.splitlines()
         if not line[3:].endswith(("config.yaml", LOCK_FILE))
     )
+
+
+def instruction_text(home: Path) -> str:
+    """What the running Change reads for its first node: the design instruction."""
+    from loopspec.registry_store import definition_bundle
+
+    plan = loaded(home)
+    return definition_bundle(home, plan.change.state).read(DESIGN).decode()
 
 
 def error_code(call) -> str:  # type: ignore[no-untyped-def]
@@ -159,7 +169,7 @@ def test_upstream_changes_are_classified_with_reviewable_content(tmp_path: Path)
     assert untracked(home) == []
 
 
-def test_apply_takes_effect_for_reads(tmp_path: Path) -> None:
+def test_apply_takes_effect_for_new_changes_only(tmp_path: Path) -> None:
     from tests.workflow_helpers import invoke
 
     registry, home = registry_project(tmp_path)
@@ -171,6 +181,11 @@ def test_apply_takes_effect_for_reads(tmp_path: Path) -> None:
     sync(home)
     code, body = invoke(
         home, "node", "instructions", "-c", "AFD1111", "-n", "requirements/proposal"
+    )
+    assert code == 0 and body["instruction"] != "updated instruction\n"
+    create_approved(home, DOCS_FLOW, "AFD2222")
+    code, body = invoke(
+        home, "node", "instructions", "-c", "AFD2222", "-n", "requirements/proposal"
     )
     assert code == 0 and body["instruction"] == "updated instruction\n"
 
@@ -297,18 +312,116 @@ def test_preexisting_broken_local_definition_does_not_block(tmp_path: Path) -> N
     assert apply(home, update(home)["planId"])["applied"] is True
 
 
-def test_breaking_an_active_plan_is_refused(tmp_path: Path) -> None:
+def test_deleting_a_resource_of_a_running_plan_does_not_block_apply(tmp_path: Path) -> None:
     registry, home = registry_project(tmp_path)
     sync(home)
     create_approved(home, DOCS_FLOW)
-    before = (home / LOCK_FILE).read_bytes()
+    original = instruction_text(home)
     shutil.rmtree(registry / "fragments" / "design")
     (registry / "profiles" / "large-feature.yaml").unlink()
     commit(registry, "drop design", tag="v1.1.0")
     plan = update(home)
-    assert {"change": "AFD1111", "path": DESIGN} in plan["brokenReferences"]
-    assert error_code(lambda: apply(home, plan["planId"])) == "registry_breaks_running_plan"
-    assert (home / LOCK_FILE).read_bytes() == before
+    assert plan["brokenReferences"] == []
+    result = apply(home, plan["planId"])
+    assert result["applied"] is True
+    assert result["pinnedChanges"] == [] and result["unpinnedChanges"] == []
+    assert lock(home)["tag"] == "v1.1.0"
+    # The Change keeps the version it was created under.
+    assert instruction_text(home) == original
+
+
+def test_new_change_pins_the_current_registry_version(tmp_path: Path) -> None:
+    _, home = registry_project(tmp_path)
+    sync(home)
+    new_change(home)
+    pin = read_state(home / "changes" / CHANGE).registry
+    assert pin is not None
+    assert pin.commit == lock(home)["commit"]
+    assert pin.files_digest == registry_store.files_digest(lock(home)["files"])
+
+
+def test_legacy_change_is_pinned_to_the_replaced_lock_on_apply(tmp_path: Path) -> None:
+    registry, home = registry_project(tmp_path)
+    sync(home)
+    create_approved(home, DOCS_FLOW)
+    original = instruction_text(home)
+    root = home / "changes" / CHANGE
+    state = read_state(root)
+    write_state(root, state.model_copy(update={"registry": None}))
+    old_commit = lock(home)["commit"]
+    (registry / DESIGN).write_text("# rewritten upstream\n")
+    commit(registry, "rewrite design", tag="v1.1.0")
+    plan = update(home)
+    assert any("AFD1111" in warning for warning in plan["warnings"])
+    result = apply(home, plan["planId"])
+    assert result["pinnedChanges"] == [CHANGE]
+    pin = read_state(root).registry
+    assert pin is not None and pin.commit == old_commit
+    assert lock(home)["commit"] != old_commit
+    assert instruction_text(home) == original
+
+
+def test_unpinned_change_falls_back_to_the_current_lock(tmp_path: Path) -> None:
+    registry, home = registry_project(tmp_path)
+    sync(home)
+    create_approved(home, DOCS_FLOW)
+    (registry / DESIGN).write_text("# rewritten upstream\n")
+    commit(registry, "rewrite design", tag="v1.1.0")
+    apply(home, update(home)["planId"])
+    assert "rewritten upstream" not in instruction_text(home)
+    # A Change without a pin (made before pinning existed) reads whatever the lock says.
+    root = home / "changes" / CHANGE
+    write_state(root, read_state(root).model_copy(update={"registry": None}))
+    assert "rewritten upstream" in instruction_text(home)
+
+
+def test_pinned_snapshot_is_fetched_again_when_missing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    registry, home = registry_project(tmp_path)
+    store = tmp_path / "store"
+    monkeypatch.setenv(registry_store.STORE_ENV, str(store))
+    sync(home)
+    create_approved(home, DOCS_FLOW)
+    original = instruction_text(home)
+    (registry / DESIGN).write_text("# rewritten upstream\n")
+    commit(registry, "rewrite design", tag="v1.1.0")
+    apply(home, update(home)["planId"])
+    old_commit = read_state(home / "changes" / CHANGE).registry.commit  # type: ignore[union-attr]
+    for source in store.iterdir():
+        shutil.rmtree(source / old_commit, ignore_errors=True)
+    registry_store._PINNED.clear()
+    registry_store._VERIFIED.clear()
+    assert instruction_text(home) == original
+    assert referenced_commits(home) >= {old_commit, lock(home)["commit"]}
+
+
+def test_pin_with_a_wrong_digest_is_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _, home = registry_project(tmp_path)
+    monkeypatch.setenv(registry_store.STORE_ENV, str(tmp_path / "store"))
+    sync(home)
+    create_approved(home, DOCS_FLOW)
+    root = home / "changes" / CHANGE
+    state = read_state(root)
+    assert state.registry is not None
+    forged = state.registry.model_copy(update={"files_digest": "0" * 64})
+    write_state(root, state.model_copy(update={"registry": forged}))
+    registry_store._PINNED.clear()
+    assert error_code(lambda: instruction_text(home)) == "registry_store_corrupt"
+
+
+def test_state_without_registry_stays_readable_and_is_written_without_it(
+    tmp_path: Path,
+) -> None:
+    _, home = registry_project(tmp_path)
+    sync(home)
+    new_change(home)
+    root = home / "changes" / CHANGE
+    write_state(root, read_state(root).model_copy(update={"registry": None}))
+    assert "registry" not in yaml.safe_load((root / ".workflow.yaml").read_text())
+    assert read_state(root).registry is None
 
 
 def test_required_fragment_removed_upstream_is_refused(tmp_path: Path) -> None:
