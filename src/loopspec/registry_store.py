@@ -671,8 +671,8 @@ def definition_bundle(home: Path, change: ChangeState | None = None) -> Resource
         return bundle_for(home, value, snapshot=snapshot)
     pin_now = pinned(home, spec)
     key = (os.path.abspath(home), pin_now.raw_hash)
-    snapshot = _SNAPSHOTS.get(key)
-    bundle = bundle_for(home, pin_now, snapshot=snapshot)
+    known = _SNAPSHOTS.get(key)
+    bundle = bundle_for(home, pin_now, snapshot=known)
     _SNAPSHOTS[key] = bundle.snapshot
     return bundle
 
