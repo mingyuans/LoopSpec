@@ -6,6 +6,10 @@
 
 ## 未发布
 
+### 归档跳过被排除的目录
+
+- `loopspec change archive` 的内容摘要不再读取 Change 内由 `workflow.excluded_paths` 声明的目录（例如 `repos/` 下检出的源码），也不把它们计入条目上限。它们仍随 Change 移动，第一段在 `excluded` 中列出。`plans/`、`state.md` 与散落的文件始终参与核对。
+
 ### `install.sh` 与 `loopspec update` 不再依赖 uv 或 Python
 
 - Release 现在还会为每个平台发布独立安装包（`loopspec-<version>-<platform>.tar.gz`，平台为 `linux-x64`、`linux-arm64`、`macos-arm64`、`macos-x64`）：PyInstaller onedir，自带 Python、依赖和打包的资源；`checksums.txt` 也列出它们。

@@ -31,7 +31,7 @@ workflow:
 | --- | --- | --- | --- | --- |
 | `required_fragments` | list of Fragment names | no | `[]` | Every Plan must instantiate each of them somewhere in its flow. |
 | `assurance_rules` | home path | no | - | Project assurance rules. When set, every Plan needs an assurance node, and these rules are merged with the node's own. |
-| `excluded_paths` | list of patterns | no | `[]` | Paths left out of the Git diff, up to 128. A pattern without `/` matches any single path component, file names included, such as `.DS_Store`, `__pycache__` or `*.log`. A pattern with `/` is matched with fnmatch against the whole repository-relative path, where `*` crosses directories, such as `docs/**` or `loopspec/config.yaml`. Matching paths need no review and raise no warning when ignored. Patterns must be safe relative paths: not empty, not starting with `/`, and without `.` or `..` components. |
+| `excluded_paths` | list of patterns | no | `[]` | Paths left out of the Git diff, up to 128. A pattern without `/` matches any single path component, file names included, such as `.DS_Store`, `__pycache__` or `*.log`. A pattern with `/` is matched with fnmatch against the whole repository-relative path, where `*` crosses directories, such as `docs/**` or `loopspec/config.yaml`. Matching paths need no review and raise no warning when ignored. Matching directories inside a Change, except under `plans/`, are also left out of the content digest of `change archive`; a path pattern that covers the whole Change directory has no effect there. Patterns must be safe relative paths: not empty, not starting with `/`, and without `.` or `..` components. |
 
 ### registry fields
 

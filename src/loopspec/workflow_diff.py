@@ -116,12 +116,24 @@ def _objects(data: bytes, *, index: bool) -> dict[str, tuple[str, str]]:
     return result
 
 
+def declared_exclusions(patterns: list[str]):
+    """Matcher for `workflow.excluded_paths`, shared by the Diff and the archive digest."""
+    names = [pattern for pattern in patterns if "/" not in pattern]
+    paths = [pattern for pattern in patterns if "/" in pattern]
+
+    def declared(path: str, *, directory: bool = False) -> bool:
+        if any(fnmatch.fnmatchcase(part, name) for part in path.split("/") for name in names):
+            return True
+        target = path + "/" if directory else path
+        return any(fnmatch.fnmatchcase(target, pattern) for pattern in paths)
+
+    return declared
+
+
 def _exclusions(loaded: LoadedPlan, repository: Path):
     from .workflow_planning import project_constraints
 
-    patterns = project_constraints(loaded.home).excluded_paths
-    names = [pattern for pattern in patterns if "/" not in pattern]
-    paths = [pattern for pattern in patterns if "/" in pattern]
+    declared = declared_exclusions(project_constraints(loaded.home).excluded_paths)
     try:
         change = loaded.change.root.absolute().relative_to(repository).as_posix()
     except ValueError as exc:
@@ -202,10 +214,7 @@ def _exclusions(loaded: LoadedPlan, repository: Path):
             return True
         if home is not None and not directory and memory_topic(path):
             return True
-        if any(fnmatch.fnmatchcase(part, name) for part in path.split("/") for name in names):
-            return True
-        target = path + "/" if directory else path
-        return any(fnmatch.fnmatchcase(target, pattern) for pattern in paths)
+        return declared(path, directory=directory)
 
     return excluded, managed_skill
 

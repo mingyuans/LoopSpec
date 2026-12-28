@@ -31,7 +31,7 @@ workflow:
 | --- | --- | --- | --- | --- |
 | `required_fragments` | Fragment 名称列表 | 否 | `[]` | 每份 Plan 的 flow 中都必须实例化这些 Fragment。 |
 | `assurance_rules` | 工作区路径 | 否 | - | 项目保障规则。设置后每份 Plan 都需要保障节点，且这些规则与保障节点自带规则合并。 |
-| `excluded_paths` | 模式列表 | 否 | `[]` | 不计入 Git Diff 的路径，最多 128 项。不含 `/` 的模式匹配路径中任意一级名字（包括文件名），例如 `.DS_Store`、`__pycache__`、`*.log`；含 `/` 的模式用 fnmatch 匹配仓库相对完整路径，`*` 可跨目录，例如 `docs/**`、`loopspec/config.yaml`。命中的路径不需要任何审查，被忽略时也不产生告警。模式必须是安全相对路径：不能为空、不能以 `/` 开头、不能含 `.` 或 `..` 分量。 |
+| `excluded_paths` | 模式列表 | 否 | `[]` | 不计入 Git Diff 的路径，最多 128 项。不含 `/` 的模式匹配路径中任意一级名字（包括文件名），例如 `.DS_Store`、`__pycache__`、`*.log`；含 `/` 的模式用 fnmatch 匹配仓库相对完整路径，`*` 可跨目录，例如 `docs/**`、`loopspec/config.yaml`。命中的路径不需要任何审查，被忽略时也不产生告警。Change 目录内命中的目录（`plans/` 下除外）也不计入 `change archive` 的内容摘要；覆盖整个 Change 目录的路径模式在这里不起作用。模式必须是安全相对路径：不能为空、不能以 `/` 开头、不能含 `.` 或 `..` 分量。 |
 
 ### registry 字段
 
