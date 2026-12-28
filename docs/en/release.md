@@ -12,21 +12,23 @@ There are exactly two tag shapes. CI rejects any other tag, including `v1.1.4-be
 
 | Kind | Tag | Package version | Next one |
 | --- | --- | --- | --- |
-| Stable | `vX.Y.0` | `X.Y.0` | Bump Y, reset Z: after `v1.2.0` comes `v1.3.0`. |
-| Beta | `vX.Y.Z-beta` | `X.Y.Zb0` | Bump Z: after `v1.1.4-beta` comes `v1.1.5-beta`. |
+| Stable | `vX.Y.Z` | `X.Y.Z` | Bump Z: after `v1.4.0` comes `v1.4.1`. |
+| Beta | `vX.Y.Z-beta` | `X.Y.Zb0` | Bump Z: after `v1.4.1-beta` comes `v1.4.2-beta`. |
 
 - The package version of a beta is its PEP 440 form. For tag `v1.1.4-beta`, `loopspec version` prints `1.1.4b0` and the assets are `loopspec-1.1.4b0-py3-none-any.whl` and `loopspec-1.1.4b0.tar.gz`. The tag on GitHub keeps the `-beta` spelling.
-- A stable release keeps the patch at `0`. CI accepts any `vX.Y.Z`, so this rule is enforced here, not by the workflow; a non-zero patch is reserved for an urgent fix that cannot wait for the next minor.
-- `v1.1.1` to `v1.1.3` predate these rules and stay as they are.
-- A beta must sort above the latest stable to be offered by `loopspec update --beta`: pick Z greater than the latest stable's patch (or a higher Y).
+- Every release bumps Z by default, whatever it contains. Bump Y (reset Z) or X (reset Y and Z) only when the maintainer explicitly asks for it. CI accepts any `vX.Y.Z`, so this rule is enforced here, not by the workflow.
+- Stable and beta share one sequence: take the highest version already tagged, stable or beta, and add 1 to its Z. A stable release does not reuse the number of a beta: after `v1.4.1-beta` comes `v1.4.2`, not `v1.4.1`.
+- A beta must sort above the latest stable to be offered by `loopspec update --beta`: the shared sequence guarantees that.
 
 Example sequence:
 
 ```text
-v1.1.3         stable (predates the rules)
-v1.1.4-beta    beta, package 1.1.4b0
-v1.1.5-beta    beta, package 1.1.5b0
-v1.2.0         next stable
+v1.4.0         stable
+v1.4.1         next stable
+v1.4.2-beta    beta, package 1.4.2b0
+v1.4.3-beta    beta, package 1.4.3b0
+v1.4.4         next stable
+v1.5.0         stable, only when a minor bump is explicitly asked for
 ```
 
 The tag is the only place a version is declared. `pyproject.toml` marks the version `dynamic`, and `hatch_version.py` resolves it at build time, in this order: `LOOPSPEC_BUILD_VERSION` if set (CI sets it from the tag it validated), else the tag on the current commit (a `-beta` tag maps to `b0`), else the `Version:` in `PKG-INFO` when building from a released sdist, else `0.0.0.dev0`. There is no version-bump commit to make.

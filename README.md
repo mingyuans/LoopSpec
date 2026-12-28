@@ -74,7 +74,7 @@ If `loopspec` isn't found after installing, `~/.local/bin` isn't on your `PATH` 
 
 ## Releases
 
-Publishing is driven by tags, not by commits: pushing a `vX.Y.0` tag on `main` publishes a stable release, pushing a `vX.Y.Z-beta` tag publishes a beta as a pre-release (package version `X.Y.Zb0`, never marked Latest). Run `make release-dry-run TAG=<tag>` before spending a tag. The tag is the only place a version is declared.
+Publishing is driven by tags, not by commits: pushing a `vX.Y.Z` tag on `main` publishes a stable release (each release bumps Z by default), pushing a `vX.Y.Z-beta` tag publishes a beta as a pre-release (package version `X.Y.Zb0`, never marked Latest). Run `make release-dry-run TAG=<tag>` before spending a tag. The tag is the only place a version is declared.
 
 Version rules, release steps, what CI checks and how to recover from a bad release are in the [release guideline](docs/en/release.md) ([中文](docs/zh/release.md)).
 
