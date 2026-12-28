@@ -53,7 +53,8 @@ PROMPT_PREPARED = (
 )
 PROMPT_CHANGES = (
     "Each change this archive will move: from source to destination, which\n"
-    "workflow-internal directories it drops, and the inputs to read for the review."
+    "workflow-internal directories it drops, and the inputs to read for the review.\n"
+    "Directories under excluded move along, but their content is not checked."
 )
 PROMPT_SKIPPED = "Changes that --all left out, with the reason."
 PROMPT_REVIEW = (
@@ -152,13 +153,16 @@ def _change_block(change: dict) -> list[str]:
     lines += item_fields(
         change,
         ("changeName", "status", "complete", "forced", "moved", "source", "destination", "message"),
-        ("dropped", "inputs", "notDropped"),
+        ("dropped", "inputs", "notDropped", "excluded"),
     )
     lines.append("dropped:")
     lines += bullet(change.get("dropped", []), indent="  ")
     if "notDropped" in change:
         lines.append("notDropped:")
         lines += bullet(change["notDropped"], indent="  ")
+    if "excluded" in change:
+        lines.append("excluded:")
+        lines += bullet(change["excluded"], indent="  ")
     inputs = change.get("inputs")
     if inputs:
         lines.append(f"inputs.artifactsTruncated: {compact(inputs.get('artifactsTruncated'))}")

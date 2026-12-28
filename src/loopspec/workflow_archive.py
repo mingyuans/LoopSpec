@@ -14,12 +14,14 @@ are dropped from the archived copy once the move has succeeded.
 
 from __future__ import annotations
 
+import fnmatch
 import hashlib
 import json
 import os
 import re
 import shutil
 import stat
+from collections.abc import Callable
 from contextlib import ExitStack
 from datetime import UTC, date, datetime
 from pathlib import Path
@@ -39,7 +41,7 @@ from .workflow_io import (
     write_lock,
 )
 from .workflow_models import CHANGE_RE
-from .workflow_state import change_root, changes_dir, plan_ids, read_plan
+from .workflow_state import change_root, changes_dir, plan_ids, read_plan, read_state
 
 ATTEMPTS = ".attempts"
 #: Per-Plan control directories that only serve a running Plan.
@@ -183,12 +185,63 @@ def move(
 # ---------------------------------------------------------------- snapshots
 
 
-def content_digest(root: Path) -> str:
-    """Digest of everything in a Change directory (not following symlinks), lock file aside."""
+def excluded_directories(home: Path, root: Path) -> Callable[[str], bool]:
+    """Which directories of a Change `workflow.excluded_paths` keeps out of its digest.
+
+    Takes a directory path relative to the Change. Stricter than the Diff, because a project
+    may exclude `*.md` or its whole workflow home from code review and still rely on the
+    archive to notice an edited record:
+
+    - only directories are excluded, so state.md and other loose files are always hashed;
+    - `plans/`, which holds everything the engine and the memory review read, never is;
+    - names are matched below the Change only, and a path pattern that already covers the
+      Change directory itself does not count.
+    """
+    from .workflow_diff import declared_exclusions
+    from .workflow_planning import project_constraints
+
+    patterns = project_constraints(home).excluded_paths
+    by_name = declared_exclusions([p for p in patterns if "/" not in p])
+    prefix = None
+    repository = read_state(root).repository
+    if repository is not None:
+        try:
+            prefix = root.resolve().relative_to(repository).as_posix() + "/"
+        except ValueError:
+            pass  # moved repository: path patterns cannot be placed, so hash those directories
+    by_path = declared_exclusions(
+        [p for p in patterns if "/" in p and prefix and not fnmatch.fnmatchcase(prefix, p)]
+    )
+
+    def excluded(path: str) -> bool:
+        if path.split("/")[0] == "plans":
+            return False
+        return by_name(path) or by_path(f"{prefix}{path}", directory=True)
+
+    return excluded
+
+
+def content_digest(root: Path, excluded: Callable[[str], bool]) -> tuple[str, list[str]]:
+    """Digest of a Change directory (not following symlinks, lock file aside), and the
+    excluded directories it did not read.
+
+    An excluded directory is one entry: its content is neither read nor counted towards the
+    limit, but adding, removing or newly excluding one still changes the digest.
+    """
     entries: list[list[str]] = []
+    skipped: list[str] = []
     for current, dirs, files in os.walk(root, followlinks=False):
         dirs.sort()
-        for name in sorted(files) + [d for d in dirs if os.path.islink(os.path.join(current, d))]:
+        links = [d for d in dirs if os.path.islink(os.path.join(current, d))]
+        for name in [d for d in dirs if d not in links]:
+            relative = os.path.relpath(os.path.join(current, name), root).replace(os.sep, "/")
+            if excluded(relative):
+                if len(entries) >= CONTENT_SCAN_MAX:
+                    raise WorkflowError("resource_limit", "Change 目录条目超过限制")
+                dirs.remove(name)
+                entries.append([relative, "excluded"])
+                skipped.append(relative)
+        for name in sorted(files) + links:
             path = os.path.join(current, name)
             relative = os.path.relpath(path, root).replace(os.sep, "/")
             if relative.endswith(".write.lock"):
@@ -205,7 +258,7 @@ def content_digest(root: Path) -> str:
                 entries.append([relative, "file", hashed.hexdigest()])
             else:
                 entries.append([relative, stat.filemode(info.st_mode)[0]])
-    return digest(entries)
+    return digest(entries), skipped
 
 
 def memory_snapshot(home: Path) -> dict[str, str]:
@@ -365,8 +418,6 @@ def _destination(home: Path, name: str, today: date) -> Path:
 
 
 def _candidates(home: Path, older_than: int | None) -> tuple[list[str], list[dict]]:
-    from .workflow_state import read_state
-
     parent = changes_dir(home)
     try:
         with directory(home, parent) as fd:
@@ -421,7 +472,7 @@ def prepare(
             with write_lock(root, relocated_root=destination):
                 state, complete = _recheck(home, item, force)
                 drops = archive_drops(root)
-                content = content_digest(root)
+                content, excluded = content_digest(root, excluded_directories(home, root))
         except WorkflowError as exc:
             if not all_changes:
                 raise
@@ -438,6 +489,8 @@ def prepare(
             "dropped": drops,
             "inputs": review_inputs(root.absolute(), drops),
         }
+        if excluded:
+            change["excluded"] = excluded
         if not complete:
             change["message"] = "未完成归档：该需求未完成，按人的明确要求放弃并归档。"
         changes.append(change)
@@ -501,7 +554,7 @@ def confirm(home: Path, archive_id: str, *, memory: Review, note: str, today: da
             if not complete and not entry["forced"]:
                 raise WorkflowError("archive_ticket_stale", "需求状态已变化", _PREPARE_FIX)
             expected = progress.get(name, {}).get("content", entry["content"])
-            if content_digest(root) != expected:
+            if content_digest(root, excluded_directories(home, root))[0] != expected:
                 raise WorkflowError(
                     "archive_ticket_stale", f"第一段之后 Change {name} 的内容已变化", _PREPARE_FIX
                 )
@@ -530,7 +583,8 @@ def confirm(home: Path, archive_id: str, *, memory: Review, note: str, today: da
                 append_text(
                     root, "state.md", memory_review_event(now(), name, memory, changed, note)
                 )
-                state.update(recorded=True, content=content_digest(root))
+                content, _ = content_digest(root, excluded_directories(home, root))
+                state.update(recorded=True, content=content)
                 _write_ticket(home, archive_id, ticket)
             drops = archive_drops(root)
             dropped, failed = move(home, root, destination, name, drops)

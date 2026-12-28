@@ -96,6 +96,28 @@
     并且 归档结果的删除列表为 "plans/001/.attempts, plans/001/artifacts/qa/test/pass.md"
     并且 归档目录中的 Change "AFD1111" 没有返工记录与 Gate 报告
 
+  场景: 声明排除的目录随 Change 归档但不参与内容核对
+    假如 Change "AFD1111" 的文档流程已全部完成
+    并且 项目配置排除了 "repos"
+    并且 Change "AFD1111" 中有文件 "repos/service-a/main.py"
+    当 归档 Change "AFD1111"
+    那么 命令成功
+    并且 第一段把 "repos" 列为未核对的目录
+    当 改写 Change "AFD1111" 的文件 "repos/service-a/main.py"
+    并且 以 memory 结论 "none" 确认归档
+    那么 命令成功
+    并且 Change "AFD1111" 已移动到当月归档目录
+
+  场景: 第一段之后改动未排除的文件会使归档凭据过期
+    假如 Change "AFD1111" 的文档流程已全部完成
+    并且 项目配置排除了 "repos"
+    并且 Change "AFD1111" 中有文件 "notes/summary.md"
+    当 归档 Change "AFD1111"
+    并且 改写 Change "AFD1111" 的文件 "notes/summary.md"
+    并且 以 memory 结论 "none" 确认归档
+    那么 命令失败，错误码为 "archive_ticket_stale"
+    并且 Change "AFD1111" 仍在活动目录中
+
   场景: 同时指定 Change 名和 --all 归档会冲突
     假如 已新建 Change "AFD1111"
     当 以 Change 名 "AFD1111" 加 --all 归档

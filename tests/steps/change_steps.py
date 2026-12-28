@@ -229,6 +229,32 @@ def artifacts_in_archive(last_call: LastCall, archive_month: dict[str, str]) -> 
     assert locations == [archive_month["path"]], data
 
 
+# --- directories excluded from the archive digest ----------------------------------------
+
+
+@given(parsers.re(r'项目配置排除了 "(?P<pattern>[^"]+)"'))
+def configure_exclusion(home: Path, pattern: str) -> None:
+    (home / "config.yaml").write_text(f"workflow:\n  excluded_paths: ['{pattern}']\n")
+
+
+@given(parsers.re(r'Change "(?P<name>[^"]+)" 中有文件 "(?P<path>[^"]+)"'))
+def file_in_change(home: Path, name: str, path: str) -> None:
+    target = active_dir(home, name) / path
+    target.parent.mkdir(parents=True)
+    target.write_text("first\n")
+
+
+@when(parsers.re(r'改写 Change "(?P<name>[^"]+)" 的文件 "(?P<path>[^"]+)"'))
+def rewrite_file_in_change(home: Path, name: str, path: str) -> None:
+    (active_dir(home, name) / path).write_text("second\n")
+
+
+@then(parsers.re(r'第一段把 "(?P<paths>[^"]+)" 列为未核对的目录'))
+def prepared_exclusions(last_call: LastCall, paths: str) -> None:
+    [change] = outcome_of(last_call).data["changes"]
+    assert change["excluded"] == paths.split(", ")
+
+
 # --- archive drops rework records -------------------------------------------------------
 
 QA_FLOW = [

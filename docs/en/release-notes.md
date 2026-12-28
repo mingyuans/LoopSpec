@@ -6,6 +6,10 @@
 
 ## Unreleased
 
+### Archiving skips excluded directories
+
+- The content digest of `loopspec change archive` no longer reads directories inside a Change that `workflow.excluded_paths` declares, such as source checkouts under `repos/`, and does not count them towards the entry limit. They still move with the Change; step one lists them in `excluded`. `plans/`, `state.md` and loose files are always checked.
+
 ### `install.sh` and `loopspec update` no longer need uv or Python
 
 - Releases now also publish a standalone build per platform (`loopspec-<version>-<platform>.tar.gz` for `linux-x64`, `linux-arm64`, `macos-arm64`, `macos-x64`): a PyInstaller onedir with Python, the dependencies and the bundled resources. `checksums.txt` lists them too.

@@ -11,6 +11,7 @@ from pathlib import Path
 import pytest
 
 from loopspec import workflow_archive
+from loopspec.text_reports.change import render_archive
 from tests.workflow_helpers import (
     CHANGE,
     archive_change,
@@ -456,3 +457,108 @@ def test_dry_run_option_is_gone(tmp_path: Path) -> None:
     home = reworked(tmp_path)
     code, _ = invoke(home, "change", "archive", CHANGE, "--dry-run")
     assert code == 2
+
+
+# ------------------------------------------- directories excluded from the digest
+
+
+def complete(tmp_path: Path, *patterns: str) -> tuple[Path, Path]:
+    """A complete Change in a project that declares `patterns` in excluded_paths."""
+    home = project(tmp_path, code=False)
+    (home / "config.yaml").write_text(
+        "workflow:\n  excluded_paths: " + json.dumps(list(patterns)) + "\n"
+    )
+    create_approved(home, QA_FLOW)
+    pass_node(home, "requirements/proposal")
+    pass_node(home, "qa/test")
+    return home, home / "changes" / CHANGE
+
+
+def put(root: Path, path: str, text: str = "first\n") -> None:
+    (root / path).parent.mkdir(parents=True, exist_ok=True)
+    (root / path).write_text(text)
+
+
+def snapshot(home: Path, root: Path) -> tuple[str, list[str]]:
+    excluded = workflow_archive.excluded_directories(home, root)
+    return workflow_archive.content_digest(root, excluded)
+
+
+@pytest.mark.parametrize("pattern", ["repos", "loopspec/changes/*/repos/**"])
+def test_excluded_directory_is_not_checked_but_reported_and_moved(
+    tmp_path: Path, pattern: str
+) -> None:
+    home, root = complete(tmp_path, pattern)
+    put(root, "repos/service-a/main.py")
+    code, first = invoke(home, "change", "archive", CHANGE)
+    assert code == 0 and first["changes"][0]["excluded"] == ["repos"], first
+    assert "excluded:\n  - repos\n" in render_archive(first)
+    put(root, "repos/service-a/main.py", "second\n")
+    code, result = confirm(home, first["archiveId"], "--memory", "none", "--note", "n")
+    assert code == 0, result
+    assert (archived(home) / "repos/service-a/main.py").read_text() == "second\n"
+
+
+def test_excluded_directories_do_not_count_towards_the_limit(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    home, root = complete(tmp_path, "repos")
+    used = sum(1 for p in root.rglob("*") if p.is_file() and p.name != ".write.lock")
+    monkeypatch.setattr(workflow_archive, "CONTENT_SCAN_MAX", used + 1)
+    for index in range(5):
+        put(root, f"repos/service-a/{index}.py")
+    assert prepared(home)
+    for index in range(2):
+        put(root, f"notes/{index}.txt")
+    code, result = invoke(home, "change", "archive", CHANGE)
+    assert code == 1 and result["error"] == "resource_limit"
+
+
+def test_without_exclusions_every_directory_is_checked(tmp_path: Path) -> None:
+    home, root = complete(tmp_path)
+    put(root, "repos/service-a/main.py")
+    code, first = invoke(home, "change", "archive", CHANGE)
+    assert code == 0 and "excluded" not in first["changes"][0]
+    put(root, "repos/service-a/main.py", "second\n")
+    code, result = confirm(home, first["archiveId"], "--memory", "none", "--note", "n")
+    assert code == 1 and result["error"] == "archive_ticket_stale"
+
+
+@pytest.mark.parametrize(
+    ("pattern", "path"),
+    [
+        ("*.md", "state.md"),
+        ("*.md", "notes/summary.md"),
+        ("artifacts", "plans/001/artifacts/requirements/proposal.md"),
+        ("plans", "plans/001/artifacts/requirements/proposal.md"),
+        ("loopspec/**", "notes/summary.md"),
+        ("changes", "notes/summary.md"),
+    ],
+)
+def test_exclusions_never_hide_records_or_loose_files(
+    tmp_path: Path, pattern: str, path: str
+) -> None:
+    home, root = complete(tmp_path, pattern)
+    put(root, "notes/summary.md")
+    before, skipped = snapshot(home, root)
+    assert skipped == []
+    (root / path).write_text("edited\n")
+    assert snapshot(home, root)[0] != before
+
+
+def test_digest_still_binds_which_directories_are_excluded(tmp_path: Path) -> None:
+    home, root = complete(tmp_path, "repos")
+    without = snapshot(home, root)[0]
+    put(root, "repos/service-a/main.py")
+    excluded = snapshot(home, root)[0]
+    (home / "config.yaml").write_text("workflow: {}\n")
+    assert len({without, excluded, snapshot(home, root)[0]}) == 3
+
+
+def test_link_with_an_excluded_name_is_still_an_entry(tmp_path: Path) -> None:
+    home, root = complete(tmp_path, "repos")
+    before = snapshot(home, root)[0]
+    (tmp_path / "outside").mkdir()
+    os.symlink(tmp_path / "outside", root / "repos")
+    after, skipped = snapshot(home, root)
+    assert after != before and skipped == []
