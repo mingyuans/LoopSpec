@@ -12,21 +12,23 @@ tag 只有两种合法形态，其他 tag 都会被 CI 拒绝，包括 `v1.1.4-b
 
 | 类型 | Tag | 包版本 | 下一个版本 |
 | --- | --- | --- | --- |
-| 正式版 | `vX.Y.0` | `X.Y.0` | 递增 Y，Z 归零：`v1.2.0` 之后是 `v1.3.0`。 |
-| Beta | `vX.Y.Z-beta` | `X.Y.Zb0` | 递增 Z：`v1.1.4-beta` 之后是 `v1.1.5-beta`。 |
+| 正式版 | `vX.Y.Z` | `X.Y.Z` | 递增 Z：`v1.4.0` 之后是 `v1.4.1`。 |
+| Beta | `vX.Y.Z-beta` | `X.Y.Zb0` | 递增 Z：`v1.4.1-beta` 之后是 `v1.4.2-beta`。 |
 
 - beta 的包版本是它的 PEP 440 形式。tag 为 `v1.1.4-beta` 时，`loopspec version` 输出 `1.1.4b0`，产物为 `loopspec-1.1.4b0-py3-none-any.whl` 和 `loopspec-1.1.4b0.tar.gz`；GitHub 上的 tag 仍保留 `-beta` 写法。
-- 正式版的补丁位保持为 `0`。CI 接受任意 `vX.Y.Z`，所以这条规则由本规范约束，而不是由工作流强制；非零补丁位只留给等不到下一个次版本的紧急修复。
-- `v1.1.1` 到 `v1.1.3` 早于这套规则，保持原样。
-- beta 的版本必须高于最新正式版，`loopspec update --beta` 才会选中它：Z 要大于最新正式版的补丁位（或者 Y 更高）。
+- 每次发布默认只递增 Z，与改动内容无关。只有维护者明确要求时，才递增 Y（Z 归零）或 X（Y、Z 归零）。CI 接受任意 `vX.Y.Z`，所以这条规则由本规范约束，而不是由工作流强制。
+- 正式版与 beta 共用一个版本序列：取已有 tag（含正式版和 beta）中的最高版本，Z 加 1。正式版不复用 beta 用过的版本号：`v1.4.1-beta` 之后是 `v1.4.2`，不是 `v1.4.1`。
+- beta 的版本必须高于最新正式版，`loopspec update --beta` 才会选中它：共用版本序列已保证这一点。
 
 示例序列：
 
 ```text
-v1.1.3         stable (predates the rules)
-v1.1.4-beta    beta, package 1.1.4b0
-v1.1.5-beta    beta, package 1.1.5b0
-v1.2.0         next stable
+v1.4.0         stable
+v1.4.1         next stable
+v1.4.2-beta    beta, package 1.4.2b0
+v1.4.3-beta    beta, package 1.4.3b0
+v1.4.4         next stable
+v1.5.0         stable, only when a minor bump is explicitly asked for
 ```
 
 tag 是唯一声明版本的地方。`pyproject.toml` 把版本标为 `dynamic`，由 `hatch_version.py` 在构建时依次解析：设置了 `LOOPSPEC_BUILD_VERSION` 就用它（CI 根据校验过的 tag 设置），否则用当前提交上的 tag（`-beta` tag 映射为 `b0`），否则在从已发布的 sdist 构建时用 `PKG-INFO` 中的 `Version:`，都没有时为 `0.0.0.dev0`。不需要提交版本号变更。
